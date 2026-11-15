@@ -44,7 +44,7 @@ GET base/:id/participants -> [{userId,name,status,submitted:boolean}], requires 
 PUT base/:id/participants {userIds:string[],version} -> Task (explicit active participant set, retain excused history).
 GET /api/submissions/history -> own historical submissions with taskTitle (all task kinds, including withdrawn).
 POST base/:id/export -> `{fileId}` XLSX via shared `createExport(db,user,filename,Buffer,mime,scope)` from files.ts. Agent can implement export once helper exists.
-POST base/:id/export-files with optional `{userIds?:string[]}` -> `{fileId}` ZIP, requires `<kind>.exportFiles`, containing the latest submission attachments per selected student. Omitting userIds selects all submissions. Empty selections and selections without attachments return 400.
+POST base/:id/export-files with optional `{userIds?:string[]}` -> `{fileId}` ZIP, requires `<kind>.exportFiles`, containing the latest submission attachments per selected student. Omitting userIds selects all submissions. Empty selections and selections without attachments return 400. No fixed aggregate byte limit: source objects are staged in a request-specific temporary directory, streamed into ZIP64, then uploaded to COS using a file/multipart transfer. Source byte lengths and authorization are rechecked before publishing. Temporary files are removed after success or failure; exported objects retain the existing owner/scope and 24-hour lifetime. Provision enough temporary disk and reverse-proxy timeout for the batch.
 
 ## Timetable
 

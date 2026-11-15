@@ -80,7 +80,7 @@ TRUST_PROXY 仅列出实际受信任的代理 IP/CIDR，默认 `127.0.0.1,::1`�
 | COS_SESSION_TOKEN | 可选，使用临时凭据时提供令牌并由运行环境续期 |
 | COS_PREVIEW_DOMAIN | 可选，保留旧版签名链接配置；当前图片/PDF 预览无需填写 |
 
-业务桶使用私有读写；当前实现要求未启用版本控制，以便签入禁止覆盖头。权限只覆盖 `classroom/` 对象前缀的必要 PutObject、GetObject、HeadObject、DeleteObject 操作，不授予桶管理权限。使用长期凭据时也必须是受限子账号；不把任何密钥写入前端、Git 或聊天。
+业务桶使用私有读写；当前实现要求未启用版本控制，以便签入禁止覆盖头。权限只覆盖 `classroom/` 对象前缀的必要 PutObject、GetObject、HeadObject、DeleteObject 操作，不授予桶管理权限。ZIP 导出还需要对 `classroom/exports/` 授予分片上传权限：`cos:InitiateMultipartUpload`、`cos:ListMultipartUploads`、`cos:ListParts`、`cos:UploadPart`、`cos:CompleteMultipartUpload`、`cos:AbortMultipartUpload`；按[腾讯云分片上传授权示例](https://cloud.tencent.com/document/product/436/30580)配置对应资源范围。使用长期凭据时也必须是受限子账号；不把任何密钥写入前端、Git 或聊天。
 
 CORS 只允许实际网站来源（开发时额外允许本机5173来源）；方法 PUT、GET、HEAD；允许请求头 Content-Type、x-cos-forbid-overwrite；暴露 ETag 和 Content-Length。上传 URL 签入实际 Content-Length（由浏览器发送），单个文件限制20MiB。上传完成后后端核验大小、格式签名及权限才确认文件，业务提交再次检查截止和归属。
 
@@ -88,7 +88,7 @@ CORS 只允许实际网站来源（开发时额外允许本机5173来源）；�
 
 COS 未配置时，页面、账号、课表及无附件业务可以正常使用；上传、下载和导出明确返回存储未配置错误。不会把文件偷偷改存本地或另一家云服务。真实上传、下载和域名配置需要使用你的桶进行联调，当前自动化测试使用内存存储替身。
 
-可定期手工运行 `npm run files:cleanup` 清理过期临时文件；该命令只操作本系统记录的过期对象，不枚举删除其他 COS 文件。将其纳入部署环境的维护计划前，先在测试桶核验。ZIP 附件导出按人员分文件夹，单批上限100MiB，大于上限可按人员分批导出。
+可定期手工运行 `npm run files:cleanup` 清理过期临时文件；该命令只操作本系统记录的过期对象，不枚举删除其他 COS 文件。将其纳入部署环境的维护计划前，先在测试桶核验。ZIP 附件导出按人员分文件夹，不再限制单批总大小。后端逐个下载源文件到独立临时目录，流式生成 ZIP64 压缩包后通过 COS 分片上传；成功或失败均清理该请求的本地临时目录，最终文件仍保存在 COS。服务器临时磁盘需要容纳源文件与压缩包；进程被强制终止时可能留下 `classroom-bundle-*` 临时目录，可在确认无导出运行时清理。批量打包时间随文件总量增加，若宝塔/Nginx 返回 504，请为此网站适当增大反向代理读取超时（例如 `proxy_read_timeout 600s;`）。本次解除的是下载打包总量限制，单文件上传仍为 20MiB。
 
 ## 课表维护与升级
 

@@ -6,9 +6,14 @@ import {HttpError,json,now,parse,requireUser,uid} from './common.ts';
 import {can,isClassMember,type Permission} from '../shared/permissions.ts';
 import {z} from 'zod';
 import COS from 'cos-nodejs-sdk-v5';
-import JSZip from 'jszip';
-import {extname} from 'node:path';
-export interface StorageAdapter { configured:boolean; uploadUrl(key:string,mime:string,size:number):Promise<{url:string,headers:Record<string,string>}>; head(key:string):Promise<{size:number,mime:string}>; readHead(key:string):Promise<Buffer>; read?(key:string):Promise<Buffer>; downloadUrl(key:string,filename:string,preview?:boolean):Promise<string>; put(key:string,buffer:Buffer,mime:string):Promise<void>; remove(key:string):Promise<void> }
+import {createWriteStream} from 'node:fs';
+import {mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {extname,join,resolve,sep} from 'node:path';
+import {finished,pipeline} from 'node:stream/promises';
+import {Readable} from 'node:stream';
+import {writeBundleArchive} from './archive.ts';
+export interface StorageAdapter { configured:boolean; uploadUrl(key:string,mime:string,size:number):Promise<{url:string,headers:Record<string,string>}>; head(key:string):Promise<{size:number,mime:string}>; readHead(key:string):Promise<Buffer>; read?(key:string):Promise<Buffer>; downloadTo?(key:string,path:string):Promise<void>; downloadUrl(key:string,filename:string,preview?:boolean):Promise<string>; put(key:string,buffer:Buffer,mime:string):Promise<void>; putFile?(key:string,path:string,mime:string):Promise<void>; remove(key:string):Promise<void> }
 const stores=new WeakMap<Store,StorageAdapter>();
 export class CosStorage implements StorageAdapter {
   configured:boolean; private client:COS; private bucket:string; private region:string;
@@ -19,8 +24,26 @@ export class CosStorage implements StorageAdapter {
   async head(key:string){const r=await this.call('headObject',this.params(key));return {size:Number(r.headers['content-length']),mime:String(r.headers['content-type']??'').split(';')[0]};}
   async readHead(key:string){const r=await this.call('getObject',{...this.params(key),Range:'bytes=0-1023'});return Buffer.isBuffer(r.Body)?r.Body:Buffer.from(r.Body);}
   async read(key:string){const r=await this.call('getObject',this.params(key));return Buffer.isBuffer(r.Body)?r.Body:Buffer.from(r.Body);}
+  async downloadTo(key:string,path:string){
+    const output=createWriteStream(path,{flags:'wx',mode:0o600});
+    const done=finished(output);void done.catch(()=>{});
+    try {await this.call('getObject',{...this.params(key),Output:output});await done;}
+    finally {output.destroy();await done.catch(()=>{});}
+  }
   async downloadUrl(key:string,filename:string,preview=false){const inline=preview&&!!process.env.COS_PREVIEW_DOMAIN;const r=await this.call('getObjectUrl',{...this.params(key),Method:'GET',Expires:300,...(inline?{Domain:process.env.COS_PREVIEW_DOMAIN}:{}),Query:{'response-content-disposition':`${inline?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(filename.replace(/[\r\n]/g,''))}`}});return r.Url;}
   async put(key:string,buffer:Buffer,mime:string){await this.call('putObject',{...this.params(key),Body:buffer,ContentType:mime,ContentLength:buffer.length,Headers:{'x-cos-forbid-overwrite':'true'}});}
+  async putFile(key:string,path:string,mime:string){
+    let taskId:string|undefined;
+    try {await this.call('uploadFile',{...this.params(key),FilePath:path,ContentType:mime,SliceSize:8*1024*1024,ChunkSize:8*1024*1024,onTaskReady:(id:string)=>{taskId=id;},Headers:{'x-cos-forbid-overwrite':'true'}});}
+    catch(error){
+      // The first failed part can finish the SDK callback while sibling parts
+      // still read the ZIP. Cancel them before aborting and removing scratch files.
+      if(taskId)this.client.cancelTask(taskId);
+      const uploadId=(error as {UploadId?:string})?.UploadId;
+      if(uploadId)await this.call('multipartAbort',{...this.params(key),UploadId:uploadId}).catch(()=>{});
+      throw error;
+    }
+  }
   async remove(key:string){await this.call('deleteObject',this.params(key));}
 }
 const types:Record<string,string>={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.txt':'text/plain','.csv':'text/csv','.zip':'application/zip','.doc':'application/msword','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.xls':'application/vnd.ms-excel','.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.ppt':'application/vnd.ms-powerpoint','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
@@ -337,19 +360,25 @@ export function registerFiles(app:FastifyInstance,db:Store,storage:StorageAdapte
   });
 }
 export async function createExport(db:Store,user:User,filename:string,buffer:Buffer,mime:string,scope:ExportScope,sources:any[]=[],request?:FastifyRequest):Promise<{fileId:string}>{
+  return storeExport(db,user,filename,buffer,mime,scope,sources,request);
+}
+async function storeExport(db:Store,user:User,filename:string,data:Buffer|{path:string;size:number},mime:string,scope:ExportScope,sources:any[]=[],request?:FastifyRequest):Promise<{fileId:string}>{
   const s=neededStorage(db);currentExportUser(db,user,scope,sources,request);
   const id=uid(),key=`classroom/exports/${uid()}${extname(filename)}`;
-  await s.put(key,buffer,mime);
+  const size=Buffer.isBuffer(data)?data.length:data.size;
   try {
+    if(Buffer.isBuffer(data))await s.put(key,data,mime);
+    else if(s.putFile)await s.putFile(key,data.path,mime);
+    else await s.put(key,await readFile(data.path),mime);
     return db.transaction(()=>{
       currentExportUser(db,user,scope,sources,request);
-      db.run('INSERT INTO files(id,name,size,mime,object_key,purpose,entity_id,owner_id,status,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,filename,buffer.length,mime,key,'export',scope.id??null,user.id,'ready',JSON.stringify(scope),now(),new Date(Date.now()+86400000).toISOString());
+      db.run('INSERT INTO files(id,name,size,mime,object_key,purpose,entity_id,owner_id,status,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,filename,size,mime,key,'export',scope.id??null,user.id,'ready',JSON.stringify(scope),now(),new Date(Date.now()+86400000).toISOString());
       return{fileId:id};
     });
   } catch(error) {
     try {await s.remove(key);} catch {
       // Keep failed cleanup discoverable without making the object readable.
-      db.run('INSERT INTO files(id,name,size,mime,object_key,purpose,entity_id,owner_id,status,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,filename,buffer.length,mime,key,'export',scope.id??null,user.id,'cleaning',JSON.stringify(scope),now(),new Date(Date.now()-1).toISOString());
+      db.run('INSERT INTO files(id,name,size,mime,object_key,purpose,entity_id,owner_id,status,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,filename,size,mime,key,'export',scope.id??null,user.id,'cleaning',JSON.stringify(scope),now(),new Date(Date.now()-1).toISOString());
     }
     throw error;
   }
@@ -365,7 +394,29 @@ function zipComponent(value: string) {
 }
 export async function createBundle(db:Store,user:User,ids:string[],name:string,scope:ExportScope,request?:FastifyRequest){
   const s=neededStorage(db),current=currentExportUser(db,user,scope,[],request),rows=[...new Set(ids)].map(id=>readableFile(db,current,id));
-  if(rows.reduce((sum,f)=>sum+f.size,0)>100*1024*1024)throw new HttpError(400,'本次附件超过100MiB，请按学生分批下载');
-  const zip=new JSZip();for(const [i,f] of rows.entries()){let bytes:Buffer;if(s.read)bytes=await s.read(f.object_key);else{const res=await fetch(await s.downloadUrl(f.object_key,f.name));if(!res.ok)throw new HttpError(502,'文件读取失败');bytes=Buffer.from(await res.arrayBuffer())}currentExportUser(db,user,scope,rows,request);if(bytes.length!==f.size)throw new HttpError(502,'文件大小发生变化');const owner=db.get('SELECT name FROM users WHERE id=?',f.owner_id)?.name??'附件';zip.file(`${zipComponent(owner)}/${i+1}-${zipComponent(f.name)}`,bytes)}
-  return createExport(db,user,`${zipComponent(name)}.zip`,await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}),'application/zip',scope,rows,request);
+  const root=resolve(tmpdir()),directory=await mkdtemp(join(root,'classroom-bundle-'));
+  try {
+    const entries:{path:string;name:string}[]=[];
+    for(const [i,f] of rows.entries()){
+      currentExportUser(db,user,scope,rows,request);
+      const path=join(directory,`${i}.source`);
+      if(s.downloadTo)await s.downloadTo(f.object_key,path);
+      else if(s.read)await writeFile(path,await s.read(f.object_key),{flag:'wx',mode:0o600});
+      else {
+        const response=await fetch(await s.downloadUrl(f.object_key,f.name));
+        if(!response.ok||!response.body)throw new HttpError(502,'文件读取失败');
+        await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream),createWriteStream(path,{flags:'wx',mode:0o600}));
+      }
+      currentExportUser(db,user,scope,rows,request);
+      if((await stat(path)).size!==f.size)throw new HttpError(502,'文件大小发生变化');
+      const owner=db.get('SELECT name FROM users WHERE id=?',f.owner_id)?.name??'附件';
+      entries.push({path,name:`${zipComponent(owner)}/${i+1}-${zipComponent(f.name)}`});
+    }
+    const path=join(directory,'attachments.zip');
+    await writeBundleArchive(entries,path);
+    return await storeExport(db,user,`${zipComponent(name)}.zip`,{path,size:(await stat(path)).size},'application/zip',scope,rows,request);
+  } finally {
+    // Delete only this request's generated scratch directory, never a supplied path.
+    if(resolve(directory).startsWith(root+sep))await rm(directory,{recursive:true,force:true,maxRetries:3,retryDelay:100});
+  }
 }
