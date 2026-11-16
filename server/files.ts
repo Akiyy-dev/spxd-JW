@@ -13,6 +13,8 @@ import {extname,join,resolve,sep} from 'node:path';
 import {finished,pipeline} from 'node:stream/promises';
 import {Readable} from 'node:stream';
 import {writeBundleArchive} from './archive.ts';
+import {MAX_ATTACHMENTS,MAX_UPLOAD_MIB,UPLOAD_FORMATS} from '../shared/upload-policy.ts';
+import {enforceUploadPolicy,getUploadPolicy} from './upload-policy.ts';
 export interface StorageAdapter { configured:boolean; uploadUrl(key:string,mime:string,size:number):Promise<{url:string,headers:Record<string,string>}>; head(key:string):Promise<{size:number,mime:string}>; readHead(key:string):Promise<Buffer>; read?(key:string):Promise<Buffer>; downloadTo?(key:string,path:string):Promise<void>; downloadUrl(key:string,filename:string,preview?:boolean):Promise<string>; put(key:string,buffer:Buffer,mime:string):Promise<void>; putFile?(key:string,path:string,mime:string):Promise<void>; remove(key:string):Promise<void> }
 const stores=new WeakMap<Store,StorageAdapter>();
 export class CosStorage implements StorageAdapter {
@@ -20,7 +22,12 @@ export class CosStorage implements StorageAdapter {
   constructor(){this.bucket=process.env.COS_BUCKET??'';this.region=process.env.COS_REGION??'';this.configured=!!(this.bucket&&this.region&&process.env.COS_SECRET_ID&&process.env.COS_SECRET_KEY);this.client=new COS({SecretId:process.env.COS_SECRET_ID??'',SecretKey:process.env.COS_SECRET_KEY??'',SecurityToken:process.env.COS_SESSION_TOKEN,Protocol:'https:'});}
   private params(key:string){return {Bucket:this.bucket,Region:this.region,Key:key};}
   private async call(method:string,params:Record<string,unknown>):Promise<any>{return new Promise((resolve,reject)=>(this.client as any)[method](params,(e:any,d:any)=>e?reject(e):resolve(d)));}
-  async uploadUrl(key:string,mime:string,size:number){const headers={'Content-Type':mime,'x-cos-forbid-overwrite':'true'};const result=await this.call('getObjectUrl',{...this.params(key),Method:'PUT',Expires:600,Headers:{...headers,'Content-Length':String(size)}});return{url:result.Url,headers};}
+  async uploadUrl(key:string,mime:string,size:number){
+    const headers={'Content-Type':mime,'x-cos-forbid-overwrite':'true'};
+    // Allow 256 KiB/s plus five minutes, bounded to ten minutes through four hours.
+    const expires=Math.min(14400,Math.max(600,Math.ceil(size/(256*1024))+300));
+    const result=await this.call('getObjectUrl',{...this.params(key),Method:'PUT',Expires:expires,Headers:{...headers,'Content-Length':String(size)}});return{url:result.Url,headers};
+  }
   async head(key:string){const r=await this.call('headObject',this.params(key));return {size:Number(r.headers['content-length']),mime:String(r.headers['content-type']??'').split(';')[0]};}
   async readHead(key:string){const r=await this.call('getObject',{...this.params(key),Range:'bytes=0-1023'});return Buffer.isBuffer(r.Body)?r.Body:Buffer.from(r.Body);}
   async read(key:string){const r=await this.call('getObject',this.params(key));return Buffer.isBuffer(r.Body)?r.Body:Buffer.from(r.Body);}
@@ -46,7 +53,7 @@ export class CosStorage implements StorageAdapter {
   }
   async remove(key:string){await this.call('deleteObject',this.params(key));}
 }
-const types:Record<string,string>={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.txt':'text/plain','.csv':'text/csv','.zip':'application/zip','.doc':'application/msword','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.xls':'application/vnd.ms-excel','.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.ppt':'application/vnd.ms-powerpoint','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
+const types:Record<string,string>=Object.fromEntries(UPLOAD_FORMATS.map(format=>[format.extension,format.mime]));
 const previewTypes = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const maxPreviewSize = 20 * 1024 * 1024;
 export const maxAvatarSize = 5 * 1024 * 1024;
@@ -227,16 +234,21 @@ function metadata(f: any, includeOwnership = true) {
 }
 function neededStorage(db:Store){const s=stores.get(db);if(!s?.configured)throw new HttpError(503,'尚未配置腾讯云 COS，请管理员完成存储配置后再上传或导出');return s;}
 export function validateAttachments(db:Store,user:User,ids:string[],purpose:string,entityId?:string,context?:string){
-  if(ids.length>5||new Set(ids).size!==ids.length)throw new HttpError(400,'每次最多5个不同附件');
+  if(ids.length>MAX_ATTACHMENTS||new Set(ids).size!==ids.length)throw new HttpError(400,`每次最多 ${MAX_ATTACHMENTS} 个不同附件`);
   if(!ids.length)return;
   user=currentUser(db,user);
+  const policy=getUploadPolicy(db),limit=purpose==='avatar'?1:policy.maxAttachments;
+  const latestSubmission=purpose==='submission'&&entityId?json<string[]>(db.get('SELECT attachments FROM submissions WHERE task_id=? AND user_id=? ORDER BY version DESC LIMIT 1',entityId,user.id)?.attachments,[]):null;
   for(const id of ids){
     const f=db.get('SELECT * FROM files WHERE id=?',id);
     if(!f||f.status!=='ready'||f.purpose!==purpose||(f.expires_at&&f.expires_at<now()))throw new HttpError(400,'附件尚未完成上传或用途不匹配');
     if(f.entity_id&&f.entity_id!==entityId)throw new HttpError(403,'附件属于其他记录');
-    const retained=f.entity_id===entityId&&currentAttachment(db,f);
+    const retained=f.entity_id===entityId&&(latestSubmission?latestSubmission.includes(id):currentAttachment(db,f));
+    // A lower cap must not prevent keeping or removing historical attachments.
+    if(ids.length>limit&&!retained)throw new HttpError(400,`每次最多 ${limit} 个附件；超出新上限时只能保留或移除原附件`);
     if(f.owner_id!==user.id&&!(retained&&purpose!=='submission'&&purpose!=='avatar'))throw new HttpError(403,'不能使用其他人的附件');
     const targetContext=uploadAccess(db,user,purpose,entityId,context,true);
+    if(!retained)enforceUploadPolicy(db,purpose,f.name,f.size);
     if(!retained&&(purpose==='receipt'||purpose==='task-attachment')){
       const storedContext=scopeContext(f);
       if(storedContext){
@@ -252,6 +264,7 @@ export function bindAttachments(db:Store,ids:string[],entityId:string){
   for(const id of ids){
     const file=db.get('SELECT * FROM files WHERE id=?',id);
     if(!file||file.entity_id&&file.entity_id!==entityId)throw new HttpError(403,'附件不能绑定到其他记录');
+    if(!file.entity_id||file.expires_at||!currentAttachment(db,file))enforceUploadPolicy(db,file.purpose,file.name,file.size);
     const context=scopeContext(file);
     if(file.purpose==='task-attachment'&&context&&db.get('SELECT kind FROM tasks WHERE id=?',entityId)?.kind!==context)throw new HttpError(403,'附件业务类型不匹配');
     if(file.purpose==='receipt'&&context){
@@ -275,7 +288,67 @@ export function replaceAvatar(db:Store,actor:User,userId:string,previousId:strin
   }
   if(previousId)db.run("UPDATE files SET expires_at=? WHERE id=? AND purpose='avatar' AND entity_id=?",new Date(Date.now()-1).toISOString(),previousId,userId);
 }
-function sniff(f:any,b:Buffer){const ext=extname(f.name).toLowerCase();if(ext==='.gif')return b.length>=13&&['GIF87a','GIF89a'].includes(b.subarray(0,6).toString())&&b.readUInt16LE(6)>0&&b.readUInt16LE(8)>0;if(ext==='.pdf')return b.subarray(0,5).toString()==='%PDF-';if(ext==='.png')return b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));if(['.jpg','.jpeg'].includes(ext))return b[0]===255&&b[1]===216;if(ext==='.webp')return b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP';if(['.zip','.docx','.xlsx','.pptx'].includes(ext))return b[0]===80&&b[1]===75;if(['.doc','.xls','.ppt'].includes(ext))return b.subarray(0,4).equals(Buffer.from([208,207,17,224]));return !b.includes(0);}
+function ebmlDocType(bytes:Buffer):string|null {
+  if(!bytes.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3])))return null;
+  // EBML encodes element IDs and lengths as variable-length integers.
+  function integer(offset:number,id=false){
+    if(offset>=bytes.length||bytes[offset]===0)return null;
+    let width=1,marker=0x80;
+    while(!(bytes[offset]&marker)){width++;marker>>=1;}
+    if(width>(id?4:8)||offset+width>bytes.length)return null;
+    let value=id?bytes[offset]:bytes[offset]&(marker-1);
+    for(let i=1;i<width;i++)value=value*256+bytes[offset+i];
+    return Number.isSafeInteger(value)?{value,next:offset+width}:null;
+  }
+  const header=integer(4);if(!header)return null;
+  const end=header.next+header.value;if(end>bytes.length)return null;
+  for(let offset=header.next;offset<end;){
+    const id=integer(offset,true);if(!id)return null;
+    const size=integer(id.next);if(!size||size.next+size.value>end)return null;
+    if(id.value===0x4282)return bytes.subarray(size.next,size.next+size.value).toString('latin1');
+    offset=size.next+size.value;
+  }
+  return null;
+}
+function quickTimeAtom(bytes:Buffer,offset:number,end:number){
+  if(offset+8>bytes.length)return null;
+  const type=bytes.toString('latin1',offset+4,offset+8);let size=bytes.readUInt32BE(offset),header=8;
+  if(size===1){
+    if(offset+16>bytes.length)return null;
+    const extended=bytes.readBigUInt64BE(offset+8);
+    if(extended>BigInt(Number.MAX_SAFE_INTEGER))return null;
+    size=Number(extended);header=16;
+  }else if(size===0)size=end-offset;
+  return size>=header&&offset+size<=end?{type,size,content:offset+header,end:offset+size}:null;
+}
+function legacyQuickTime(bytes:Buffer,size:number):boolean {
+  // Older QuickTime files can omit ftyp. Inspect bounded structural atoms,
+  // allowing leading padding but never accepting padding or arbitrary text alone.
+  for(let offset=0;offset<bytes.length;){
+    const atom=quickTimeAtom(bytes,offset,size);if(!atom)return false;
+    if(atom.type==='mdat')return atom.content<atom.end;
+    if(atom.type==='moov'){
+      const child=quickTimeAtom(bytes,atom.content,atom.end);
+      return !!child&&['mvhd','trak','cmov','iods'].includes(child.type);
+    }
+    if(atom.type==='ftyp')return videoSignature('.mov',bytes.subarray(offset),size-offset);
+    if(!['wide','free','skip'].includes(atom.type))return false;
+    offset=atom.end;
+  }
+  return false;
+}
+function videoSignature(ext:string,bytes:Buffer,size:number):boolean {
+  if(ext==='.webm'||ext==='.mkv')return ebmlDocType(bytes)===(ext==='.webm'?'webm':'matroska');
+  if(ext==='.avi')return bytes.length>=12&&bytes.toString('latin1',0,4)==='RIFF'&&bytes.toString('latin1',8,12)==='AVI '&&bytes.readUInt32LE(4)>=4&&bytes.readUInt32LE(4)+8<=size;
+  if(bytes.toString('latin1',4,8)!=='ftyp')return ext==='.mov'&&legacyQuickTime(bytes,size);
+  if(bytes.length<16)return false;
+  const boxSize=bytes.readUInt32BE(0);
+  if(boxSize<16||boxSize%4!==0||boxSize>bytes.length||boxSize>size)return false;
+  const brands=[bytes.toString('latin1',8,12)];
+  for(let offset=16;offset<boxSize;offset+=4)brands.push(bytes.toString('latin1',offset,offset+4));
+  return ext==='.mov'?brands.includes('qt  '):brands.some(brand=>/^(isom|iso[2-9]|mp4[12]|avc1|dash|M4V |MSNV)$/.test(brand));
+}
+function sniff(f:any,b:Buffer){const ext=extname(f.name).toLowerCase();if(types[ext]?.startsWith('video/'))return videoSignature(ext,b,f.size);if(ext==='.gif')return b.length>=13&&['GIF87a','GIF89a'].includes(b.subarray(0,6).toString())&&b.readUInt16LE(6)>0&&b.readUInt16LE(8)>0;if(ext==='.pdf')return b.subarray(0,5).toString()==='%PDF-';if(ext==='.png')return b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));if(['.jpg','.jpeg'].includes(ext))return b[0]===255&&b[1]===216;if(ext==='.webp')return b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP';if(['.zip','.docx','.xlsx','.pptx'].includes(ext))return b[0]===80&&b[1]===75;if(['.doc','.xls','.ppt'].includes(ext))return b.subarray(0,4).equals(Buffer.from([208,207,17,224]));return !b.includes(0);}
 async function previewContent(db: Store, f: any) {
   if (!previewable(f)) throw new HttpError(415, '此文件类型暂不支持预览，请下载后打开');
   if (f.size <= 0 || f.size > maxPreviewSize) throw new HttpError(413, '预览文件须非空且不超过 20 MB');
@@ -298,10 +371,11 @@ function sendPreview(reply: FastifyReply, f: any, bytes: Buffer) {
 }
 export function registerFiles(app:FastifyInstance,db:Store,storage:StorageAdapter=new CosStorage()){
   stores.set(db,storage);
-  app.get('/api/status',async req=>{requireUser(req);return {cosConfigured:storage.configured}});
+  app.get('/api/status',async req=>{requireUser(req);return {cosConfigured:storage.configured,uploadPolicy:getUploadPolicy(db)}});
   app.post('/api/files/upload',async req=>{
-    const u=currentUser(db,requireUser(req),req),v=parse(z.object({name:z.string().trim().min(1).max(180).refine(s=>!/[\\/\x00-\x1f]/.test(s),'文件名无效'),size:z.number().int().positive().max(20*1024*1024),mime:z.string().max(200).default(''),purpose:z.enum(['task-attachment','submission','resource','receipt','avatar','class-photo']),entityId:z.string().optional(),context:z.string().max(100).optional()}),req.body);
+    const u=currentUser(db,requireUser(req),req),v=parse(z.object({name:z.string().trim().min(1).max(180).refine(s=>!/[\\/\x00-\x1f]/.test(s),'文件名无效'),size:z.number().int().positive().max(MAX_UPLOAD_MIB*1024*1024),mime:z.string().max(200).default(''),purpose:z.enum(['task-attachment','submission','resource','receipt','avatar','class-photo']),entityId:z.string().optional(),context:z.string().max(100).optional()}),req.body);
     const context=uploadAccess(db,u,v.purpose,v.entityId,v.context),ext=extname(v.name).toLowerCase(),mime=types[ext];
+    enforceUploadPolicy(db,v.purpose,v.name,v.size);
     if(!mime)throw new HttpError(400,'不支持此文件类型');
     if(v.purpose==='avatar'&&(v.size>maxAvatarSize||!avatarTypes.has(mime)))throw new HttpError(400,'头像仅支持不超过 5 MiB 的 JPG、PNG、WebP 或 GIF 图片');
     const s=neededStorage(db);
@@ -310,6 +384,7 @@ export function registerFiles(app:FastifyInstance,db:Store,storage:StorageAdapte
     return db.transaction(()=>{
       const current=currentUser(db,u,req);
       uploadAccess(db,current,v.purpose,v.entityId,context);
+      enforceUploadPolicy(db,v.purpose,v.name,v.size);
       db.run('INSERT INTO files(id,name,size,mime,object_key,purpose,entity_id,owner_id,status,scope,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,v.name,v.size,mime,key,v.purpose,v.entityId??null,u.id,'pending',context?JSON.stringify({context}):null,now(),new Date(Date.now()+86400000+600000).toISOString());
       return{fileId:id,...signed};
     });
@@ -319,6 +394,7 @@ export function registerFiles(app:FastifyInstance,db:Store,storage:StorageAdapte
     if(!f||f.owner_id!==u.id)throw new HttpError(404,'上传记录不存在');
     uploadAccess(db,u,f.purpose,f.entity_id,scopeContext(f));
     if(f.expires_at&&f.expires_at<now())throw new HttpError(400,'上传记录已过期');
+    if(!currentAttachment(db,f))enforceUploadPolicy(db,f.purpose,f.name,f.size);
     if(f.status==='ready')return metadata(f);
     if(f.status!=='pending')throw new HttpError(400,'上传记录已过期');
     const s=neededStorage(db),head=await s.head(f.object_key);
@@ -331,6 +407,7 @@ export function registerFiles(app:FastifyInstance,db:Store,storage:StorageAdapte
       if(file.status!=='pending')throw new HttpError(409,'文件状态已改变，请重新上传');
       if(file.expires_at&&file.expires_at<now())throw new HttpError(400,'上传记录已过期');
       uploadAccess(db,current,file.purpose,file.entity_id,scopeContext(file));
+      enforceUploadPolicy(db,file.purpose,file.name,file.size);
       db.run("UPDATE files SET status='ready' WHERE id=? AND status='pending'",file.id);
       return metadata({...file,status:'ready'});
     });

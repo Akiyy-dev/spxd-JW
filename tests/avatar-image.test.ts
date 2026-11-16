@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {avatarFileKind, avatarCrop, maxAvatarBytes} from '../src/avatar-image.ts';
+import {avatarFileKind, avatarCrop, cropAvatar, maxAvatarBytes} from '../src/avatar-image.ts';
 
 test('avatars accept JPEG, PNG, WebP and GIF, and reject unsupported or mismatched types and oversize originals', () => {
   assert.equal(avatarFileKind({name:'photo.JPG',type:'image/jpeg',size:1}), 'static');
@@ -35,4 +35,25 @@ test('invalid dimensions and crop positions fail before canvas allocation', () =
   }
   assert.throws(() => avatarCrop(200,200,0));
   assert.throws(() => avatarCrop(200,200,1,-1,0));
+});
+
+test('avatar encoding honors JPG-only and JPEG-only policies and never leaks a disabled browser fallback', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {if (original) Object.defineProperty(globalThis, 'document', original); else Reflect.deleteProperty(globalThis, 'document')});
+  let requested = '';
+  let fallback = false;
+  Object.defineProperty(globalThis, 'document', {configurable:true, value:{createElement:() => ({
+    getContext:() => ({drawImage:() => {}, fillRect:() => {}}),
+    toBlob:(done:(blob:Blob) => void, mime:string) => {requested=mime; done(new Blob(['avatar'], {type:fallback?'image/png':mime}))},
+  })}});
+  const image = {naturalWidth:1200,naturalHeight:1200} as HTMLImageElement;
+  const jpg = await cropAvatar(image,1,.5,.5,['.jpg']);
+  assert.equal(requested, 'image/jpeg');
+  assert.equal(jpg.name, 'avatar.jpg');
+  assert.equal(jpg.type, 'image/jpeg');
+  assert.equal((await cropAvatar(image,1,.5,.5,['.jpeg'])).name, 'avatar.jpeg');
+  fallback = true;
+  await assert.rejects(cropAvatar(image,1,.5,.5,['.webp']), /浏览器.*格式/);
+  assert.equal((await cropAvatar(image,1,.5,.5,['.webp','.png'])).name, 'avatar.png');
+  await assert.rejects(cropAvatar(image,1,.5,.5,['.gif']), /裁剪/);
 });

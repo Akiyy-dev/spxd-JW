@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from 'react'
 import {Camera, Trash2} from 'lucide-react'
-import {api, errorMessage, useQuery} from './api'
+import {api, errorMessage} from './api'
+import {allowedUploadExtensions, uploadPolicyError, uploadSizeLimit} from '../shared/upload-policy'
+import {useUploadStatus, type UploadStatus} from './upload-status'
 import {createFilePreview} from './file-preview'
 import {avatarCrop, avatarFileKind, cropAvatar} from './avatar-image'
 import {Feedback, Field, Modal, Panel} from './ui'
@@ -29,7 +31,7 @@ export function Avatar({id, name, className = ''}: {id?: string | null; name: st
 type SelectedAvatar = {file: File; url: string; image: HTMLImageElement; kind: 'static' | 'gif'}
 
 export function PersonalAvatar({user, update}: {user: User; update: (user: User) => void}) {
-  const storage = useQuery<{cosConfigured: boolean}>(user.mustChangePassword ? null : '/status')
+  const storage = useUploadStatus(!user.mustChangePassword)
   const [selected, setSelected] = useState<SelectedAvatar>()
   const [loading, setLoading] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -38,6 +40,9 @@ export function PersonalAvatar({user, update}: {user: User; update: (user: User)
   const mounted = useRef(true)
   useEffect(() => {mounted.current = true; return () => {mounted.current = false}}, [])
   useEffect(() => () => {if (selected) URL.revokeObjectURL(selected.url)}, [selected])
+  const policy = storage.data?.uploadPolicy
+  const formats = policy ? allowedUploadExtensions(policy, 'avatar') : []
+  const available = !!storage.data?.cosConfigured && !!policy?.enabled && formats.length > 0
 
   async function choose(file?: File) {
     if (!file) return
@@ -46,6 +51,10 @@ export function PersonalAvatar({user, update}: {user: User; update: (user: User)
     setNotice('')
     let url: string | undefined
     try {
+      const latest = await storage.refresh()
+      if (!latest.cosConfigured) throw new Error('头像上传暂不可用，请管理员完成腾讯云 COS 存储配置。')
+      const problem = uploadPolicyError(latest.uploadPolicy, 'avatar', file.name, file.size)
+      if (problem) throw new Error(problem)
       const kind = avatarFileKind(file)
       url = URL.createObjectURL(file)
       const image = new Image()
@@ -73,17 +82,18 @@ export function PersonalAvatar({user, update}: {user: User; update: (user: User)
     <div className="personal-avatar-row">
       <Avatar id={user.mustChangePassword ? null : user.avatarFileId} name={user.name} className="personal-avatar"/>
       <div className="stack avatar-controls">
-        <p className="muted">支持 JPG、PNG、WebP 和 GIF，原图不超过 5 MiB。静态原图不超过 4000 万像素，裁剪为 1024 × 1024；GIF 保留原始尺寸和动画，建议使用方形图片。</p>
+        <p className="muted">{policy ? `当前开放 ${formats.length ? formats.map(value => value.slice(1).toUpperCase()).join('、') : '暂无可用图片格式'}，原图不超过 ${uploadSizeLimit(policy, 'avatar', 'avatar.jpg') / 1024 / 1024} MiB。` : '头像原图不超过 5 MiB，格式和大小以网站上传设置为准。'}静态原图不超过 4000 万像素，裁剪为 1024 × 1024；GIF 保留原始尺寸和动画，建议使用方形图片。</p>
         {user.mustChangePassword ? <p className="muted">请先修改初始密码，再设置个人头像。</p> : <>
           <div className="actions">
-            <label className={'btn avatar-file-button' + (!storage.data?.cosConfigured || loading || removing ? ' disabled' : '')}>
+            <label className={'btn avatar-file-button' + (!available || loading || removing ? ' disabled' : '')}>
               <Camera size={17}/>{loading ? '正在读取图片…' : user.avatarFileId ? '更换头像' : '上传头像'}
-              <input aria-label="选择头像图片" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" disabled={!storage.data?.cosConfigured || loading || removing}
+              <input aria-label="选择头像图片" type="file" accept={formats.join(',')} disabled={!available || loading || removing}
                 onChange={event => {void choose(event.target.files?.[0]); event.currentTarget.value = ''}}/>
             </label>
             {user.avatarFileId && <button className="btn quiet" disabled={loading || removing} onClick={() => void remove()}><Trash2 size={17}/>{removing ? '正在移除…' : '移除头像'}</button>}
           </div>
           {storage.data && !storage.data.cosConfigured && <p className="muted">头像上传暂不可用，请管理员完成腾讯云 COS 存储配置。</p>}
+          {policy && !policy.enabled && <p className="muted">网站已暂停新文件上传，已有头像仍可保留或移除。</p>}
           <Feedback error={storage.error} loading={storage.loading} retry={storage.reload}/>
         </>}
       </div>
@@ -110,7 +120,13 @@ function AvatarEditor({selected, user, close, saved}: {selected: SelectedAvatar;
     setBusy(true)
     setError('')
     try {
-      const file = gif ? selected.file : await cropAvatar(selected.image, zoom, x, y)
+      const latest = await api<UploadStatus>('/status')
+      if (!latest.cosConfigured) throw new Error('头像上传暂不可用，请管理员完成腾讯云 COS 存储配置。')
+      const originalProblem = uploadPolicyError(latest.uploadPolicy, 'avatar', selected.file.name, selected.file.size)
+      if (originalProblem) throw new Error(originalProblem)
+      const file = gif ? selected.file : await cropAvatar(selected.image, zoom, x, y, allowedUploadExtensions(latest.uploadPolicy, 'avatar'))
+      const outputProblem = uploadPolicyError(latest.uploadPolicy, 'avatar', file.name, file.size)
+      if (outputProblem) throw new Error(outputProblem)
       const upload = await api<{fileId: string; url: string; headers: Record<string,string>}>('/files/upload', 'POST', {
         name:file.name, size:file.size, mime:file.type, purpose:'avatar', entityId:user.id,
       })

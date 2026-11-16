@@ -4,6 +4,10 @@ import { api, errorMessage, useQuery } from './api'
 import { createFilePreview, isPreviewableMime } from './file-preview'
 import { PdfPreview } from './pdf-preview'
 import type { AttachmentPurpose, FileInfo } from './types'
+import {allowedUploadExtensions, uploadSizeLimit} from '../shared/upload-policy'
+import {useUploadStatus} from './upload-status'
+import {createUploadLock, uploadAttachmentCapacity, uploadSelectionError, type UploadLock} from './upload-selection'
+import {handleDialogCancel} from './dialog-events'
 import './file-preview.css'
 
 export function PageTitle({label, title, detail, actions}: {label: string; title: string; detail: string; actions?: ReactNode}) {
@@ -37,7 +41,7 @@ export function Modal({title, close, children, wide}: {title: string; close: () 
   useEffect(() => {
     ref.current?.showModal()
   }, [])
-  return <dialog ref={ref} className={wide ? 'dialog wide-dialog' : 'dialog'} aria-labelledby={heading} onCancel={event => {event.preventDefault(); event.stopPropagation(); close()}}>
+  return <dialog ref={ref} className={wide ? 'dialog wide-dialog' : 'dialog'} aria-labelledby={heading} onCancel={event => handleDialogCancel(event, close)}>
     <header className="dialog-heading"><h2 id={heading}>{title}</h2><button type="button" className="btn quiet icon" aria-label="关闭" onClick={close}><X size={20}/></button></header>
     <div className="dialog-body">{children}</div>
   </dialog>
@@ -135,38 +139,52 @@ export function FileList({ids}: {ids?: string[]}) {
   return ids?.length ? <div className="files">{ids.map(id => <FileLink key={id} id={id}/>)}</div> : null
 }
 
-export function UploadFiles({ids, setIds, purpose, entityId, context, label = '附件', max = 5, required = false}: {ids: string[]; setIds: (ids: string[]) => void; purpose: AttachmentPurpose; entityId?: string; context?: string; label?: string; max?: number; required?: boolean}) {
-  const maxMiB = purpose === 'avatar' ? 5 : 20
-  const status = useQuery<{cosConfigured: boolean}>('/status')
+export function UploadFiles({ids, setIds, purpose, entityId, context, label = '附件', max, required = false, recordIds, uploadGroup}: {ids: string[]; setIds: (ids: string[]) => void; purpose: AttachmentPurpose; entityId?: string; context?: string; label?: string; max?: number; required?: boolean; recordIds?: string[]; uploadGroup?: {lock: UploadLock; busy: boolean; setBusy: (value: boolean) => void}}) {
+  const status = useUploadStatus()
   const [busy, setBusy] = useState(false)
+  const localLock = useRef(createUploadLock())
+  const groupBusy = !!uploadGroup?.busy
   const [error, setError] = useState('')
+  const policy = status.data?.uploadPolicy
+  const imageOnly = purpose === 'avatar' || purpose === 'class-photo'
+  const {limit, remaining} = policy ? uploadAttachmentCapacity(policy, purpose, ids, recordIds, max) : {limit:0, remaining:0}
+  const formats = policy ? allowedUploadExtensions(policy, purpose) : []
+  const available = !!status.data?.cosConfigured && !!policy?.enabled && formats.length > 0
   async function upload(files: FileList | null) {
     if (!files?.length) return
-    setBusy(true)
-    setError('')
-    const next = [...ids]
+    const selected = Array.from(files)
     try {
-      if (files.length > max - ids.length) throw new Error(`还可上传 ${max - ids.length} 个文件。`)
-      for (const file of Array.from(files)) {
-        if (file.size === 0 || file.size > maxMiB * 1024 * 1024) throw new Error(`请选择非空且不超过 ${maxMiB} MiB 的文件。`)
-        const {fileId, url, headers} = await api<{fileId: string; url: string; headers: Record<string, string>}>('/files/upload', 'POST', {name: file.name, size: file.size, mime: file.type || 'application/octet-stream', purpose, entityId, context})
-        const put = await fetch(url, {method: 'PUT', headers, body: file})
-        if (!put.ok) throw new Error('附件上传失败，请重试。')
-        await api(`/files/${fileId}/confirm`, 'POST')
-        next.push(fileId)
-        setIds([...next])
-      }
-    } catch (error) { setError(errorMessage(error)) } finally { setBusy(false) }
+      const acquired = await (uploadGroup?.lock || localLock.current).run(async () => {
+        setError('')
+        const next = [...ids]
+        const latest = await status.refresh()
+        if (!latest.cosConfigured) throw new Error('COS 附件服务尚未配置。')
+        const problem = uploadSelectionError(latest.uploadPolicy, purpose, selected, ids, recordIds, max)
+        if (problem) throw new Error(problem)
+        for (const file of selected) {
+          const {fileId, url, headers} = await api<{fileId: string; url: string; headers: Record<string, string>}>('/files/upload', 'POST', {name: file.name, size: file.size, mime: file.type || 'application/octet-stream', purpose, entityId, context})
+          const put = await fetch(url, {method: 'PUT', headers, body: file})
+          if (!put.ok) throw new Error('附件上传失败，请重试。')
+          await api(`/files/${fileId}/confirm`, 'POST')
+          next.push(fileId)
+          setIds([...next])
+        }
+      }, value => {setBusy(value); uploadGroup?.setBusy(value)})
+      if (!acquired) setError('请等待其他附件上传和校验完成，再选择文件。')
+    } catch (error) { setError(errorMessage(error)) }
   }
   return <div className="upload wide" data-uploading={busy}>
     <p className="field-label"><Paperclip size={16}/>{label}{required && '（必填）'}</p>
-    {purpose === 'avatar' && <p className="muted">支持 JPG、PNG、WebP、GIF，每张不超过 5 MiB。GIF 保留动画，建议使用 1024×1024 的图片。</p>}
+    {policy && <p className="muted">{imageOnly ? `最多 1 张图片，每张不超过 ${uploadSizeLimit(policy, purpose, 'image.jpg') / 1024 / 1024} MiB。` : `每条记录最多 ${limit} 个附件；普通文件不超过 ${policy.maxFileMiB} MiB，视频不超过 ${policy.maxVideoMiB} MiB。`}{formats.length > 0 && `支持 ${formats.map(value => value.slice(1).toUpperCase()).join('、')}。`}</p>}
     {ids.map(id => <FileLink key={id} id={id} remove={busy ? undefined : () => setIds(ids.filter(value => value !== id))}/>)}
-    {ids.length < max && <label className={'upload-zone' + (!status.data?.cosConfigured ? ' disabled' : '')}>
-      <Upload size={18}/>{busy ? '上传并校验中…' : status.loading ? '正在检查附件服务…' : status.data?.cosConfigured ? '选择文件上传' : 'COS 附件服务尚未配置'}
-      <input type="file" multiple={max > 1} disabled={busy || !status.data?.cosConfigured} accept={purpose === 'avatar' ? '.jpg,.jpeg,.png,.webp,.gif' : purpose === 'class-photo' ? '.jpg,.jpeg,.png,.webp' : '.pdf,.jpg,.jpeg,.png,.webp,.gif,.txt,.csv,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx'} onChange={event => {void upload(event.target.files); event.currentTarget.value = ''}} />
+    {recordIds && policy && remaining > 0 && <p className="muted">本次提交的所有文件字段共可再上传 {remaining} 个附件。</p>}
+    {(!policy || remaining > 0) && <label className={'upload-zone' + (!available || busy || groupBusy ? ' disabled' : '')}>
+      <Upload size={18}/>{busy ? '上传并校验中…' : groupBusy ? '请等待其他附件上传完成…' : status.loading ? '正在检查附件服务…' : available ? '选择文件上传' : !status.data?.cosConfigured ? 'COS 附件服务尚未配置' : !policy?.enabled ? '网站已暂停新文件上传' : '当前未开放可用的图片格式'}
+      <input type="file" multiple={limit > 1} disabled={busy || groupBusy || !available} accept={formats.join(',')} onChange={event => {void upload(event.target.files); event.currentTarget.value = ''}} />
     </label>}
-    <Feedback error={error || status.error} />
+    {policy && remaining === 0 && <p className="muted">已达到当前附件数量上限。已有附件仍可保留、下载或移除。</p>}
+    {policy && !policy.enabled && <p className="muted">上传已暂停，已有附件仍可保留、下载或移除。</p>}
+    <Feedback error={error || status.error} retry={status.error ? status.reload : undefined} />
   </div>
 }
 

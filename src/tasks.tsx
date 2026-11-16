@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, BookOpen, ClipboardList, Clock3, History, Pencil, Plus, UsersRound } from 'lucide-react'
 import { api, datetimeInput, datetimeISO, timestamp, useQuery } from './api'
 import { createId } from './id'
+import {createUploadLock} from './upload-selection'
 import { can, isClassMember } from '../shared/permissions'
 import { AsyncForm, Badge, checked, Empty, ExportButton, Feedback, Field, FileList, Modal, PageTitle, Panel, UploadFiles, val } from './ui'
 import type { ClassData, Field as TaskField, FieldType, Participant, Submission, Task, TaskKind, User } from './types'
@@ -205,6 +206,10 @@ function SubmissionEditor({task, path, close, saved}: {task: Task; path: string;
   const fieldFiles = new Set(task.fields.filter(field => field.type === 'file').flatMap(field => attachmentAnswer(previous?.answers[field.id])))
   const [attachments, setAttachments] = useState((previous?.attachments || []).filter(id => !fieldFiles.has(id)))
   const [fileAnswers, setFileAnswers] = useState<Record<string, string[]>>(() => Object.fromEntries(task.fields.filter(field => field.type === 'file').map(field => [field.id, attachmentAnswer(previous?.answers[field.id])])))
+  const recordAttachmentIds = [...new Set([...attachments, ...Object.values(fileAnswers).flat()])]
+  const uploadLock = useRef(createUploadLock())
+  const [uploading, setUploading] = useState(false)
+  const uploadGroup = {lock:uploadLock.current, busy:uploading, setBusy:setUploading}
   return <Modal title={previous ? '更新我的提交' : '填写并提交'} close={close}>
     <AsyncForm cancel={close} button="确认提交" submit={async data => {
       if (task.attachmentRequired && !attachments.length) throw new Error('请先上传必填附件。')
@@ -216,12 +221,12 @@ function SubmissionEditor({task, path, close, saved}: {task: Task; path: string;
         {task.fields.map(field => {
           const label = field.label + (field.required ? '（必填）' : '')
           const value = previous?.answers[field.id]
-          if (field.type === 'file') return <UploadFiles key={field.id} purpose="submission" entityId={task.id} label={field.label} required={field.required} ids={fileAnswers[field.id] || []} setIds={ids => setFileAnswers(current => ({...current, [field.id]: ids}))}/>
+          if (field.type === 'file') return <UploadFiles key={field.id} purpose="submission" entityId={task.id} label={field.label} required={field.required} ids={fileAnswers[field.id] || []} recordIds={recordAttachmentIds} uploadGroup={uploadGroup} setIds={ids => setFileAnswers(current => ({...current, [field.id]: ids}))}/>
           if (field.type === 'multiselect') return <div className="nested-panel" role="group" aria-label={label} key={field.id}><strong>{label}</strong><div className="checks">{field.options?.map(option => <label key={option}><input type="checkbox" name={field.id} value={option} defaultChecked={Array.isArray(value) && value.includes(option)}/>{option}</label>)}</div></div>
           return <Field label={label} key={field.id}>{field.type === 'select' ? <select name={field.id} required={field.required} defaultValue={String(value || '')}><option value="">请选择</option>{field.options?.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.id} rows={4} required={field.required} defaultValue={String(value || '')}/> : <input name={field.id} required={field.required} defaultValue={String(value || '')}/>}</Field>
         })}
         <Field label={task.kind === 'homework' ? '提交说明' : '补充说明'}><textarea name="submissionText" rows={4} defaultValue={previous?.text}/></Field>
-        {(task.kind === 'homework' || attachments.length > 0 || task.fields.length === 0) && <UploadFiles purpose="submission" entityId={task.id} ids={attachments} setIds={setAttachments} label="提交附件" required={task.attachmentRequired}/>}
+        {(task.kind === 'homework' || attachments.length > 0 || task.fields.length === 0) && <UploadFiles purpose="submission" entityId={task.id} ids={attachments} recordIds={recordAttachmentIds} uploadGroup={uploadGroup} setIds={setAttachments} label="提交附件" required={task.attachmentRequired}/>}
       </div>
     </AsyncForm>
   </Modal>

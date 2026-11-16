@@ -4,8 +4,9 @@ import {z} from 'zod';
 import {conflict,dateSchema,HttpError,json,now,parse,requirePermission,requireUser,uid,type User} from './common.ts';
 import {can} from '../shared/permissions.ts';
 import {bindAttachments,replaceAvatar,validateAttachments} from './files.ts';
+import {MAX_ATTACHMENTS} from '../shared/upload-policy.ts';
 export const defaultConfig={name:'班级空间',subtitle:'在一起，向前走',introduction:'欢迎来到我们的班级空间。',academicYear:'2026—2027 学年',semesterStart:'2026-09-01',semesterEnd:'2027-01-31',holidays:[] as string[],demo:false,version:1};
-const resourceSchema=z.object({title:z.string().trim().min(1).max(150),description:z.string().max(5000).default(''),category:z.string().trim().min(1).max(50).default('学习资料'),url:z.string().max(2000).refine(v=>!v||/^https?:\/\//i.test(v),'链接必须以 https:// 或 http:// 开头').default(''),attachments:z.array(z.string()).max(5).default([]),pinned:z.boolean().default(false),status:z.enum(['draft','published','archived']).default('draft')});
+const resourceSchema=z.object({title:z.string().trim().min(1).max(150),description:z.string().max(5000).default(''),category:z.string().trim().min(1).max(50).default('学习资料'),url:z.string().max(2000).refine(v=>!v||/^https?:\/\//i.test(v),'链接必须以 https:// 或 http:// 开头').default(''),attachments:z.array(z.string()).max(MAX_ATTACHMENTS).default([]),pinned:z.boolean().default(false),status:z.enum(['draft','published','archived']).default('draft')});
 // Update omissions must retain stored values, rather than applying creation defaults.
 const resourceChanges=z.object({title:resourceSchema.shape.title.optional(),description:resourceSchema.shape.description.removeDefault().optional(),category:resourceSchema.shape.category.removeDefault().optional(),url:resourceSchema.shape.url.removeDefault().optional(),attachments:resourceSchema.shape.attachments.removeDefault().optional(),pinned:resourceSchema.shape.pinned.removeDefault().optional(),status:resourceSchema.shape.status.removeDefault().optional()});
 function resource(r:any){return{id:r.id,title:r.title,description:r.description,category:r.category,url:r.url,attachments:json(r.attachments,[]),pinned:!!r.pinned,status:r.status,version:r.version,createdAt:r.created_at,updatedAt:r.updated_at,authorName:r.author_name??''}}
@@ -19,8 +20,8 @@ export function registerCatalog(app:FastifyInstance,db:Store){
     const u=requirePermission(req,'resources.create'),v=parse(resourceSchema,req.body),id=uid();
     if(v.status==='published')requirePermission(req,'resources.publish');
     if(v.status==='archived')requirePermission(req,'resources.archive');
-    validateAttachments(db,u,v.attachments,'resource');
     return db.transaction(()=>{
+      validateAttachments(db,u,v.attachments,'resource');
       db.run('INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,v.title,v.description,v.category,v.url,JSON.stringify(v.attachments),+v.pinned,v.status,1,u.id,now(),now());
       bindAttachments(db,v.attachments,id);db.audit(u.id,'resource.create',id,{title:v.title});return resource(db.get('SELECT * FROM resources WHERE id=?',id));
     });

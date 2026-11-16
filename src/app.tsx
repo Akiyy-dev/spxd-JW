@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, ClipboardList, FolderOpen, GitFork, GraduationCap, House, KeyRound, ListChecks, LogIn, LogOut, Menu, Settings2, UsersRound, Wallet, X } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, ClipboardList, FolderOpen, GitFork, GraduationCap, House, KeyRound, ListChecks, LogIn, LogOut, Menu, Settings2, ShieldCheck, UsersRound, Wallet, X } from 'lucide-react'
 import { api, dateCN, dateLabel, errorMessage, timestamp, useQuery } from './api'
 import { AsyncForm, Badge, Empty, Feedback, Field, PageTitle, Panel, val } from './ui'
 import { roleNames, type Config, type Task, type Timetable, type User } from './types'
@@ -14,6 +14,7 @@ const ClassPage = lazy(() => import('./catalog').then(module => ({default: modul
 const Accounts = lazy(() => import('./accounts').then(module => ({default: module.Accounts})))
 const Finance = lazy(() => import('./finance').then(module => ({default: module.Finance})))
 const DutiesPage = lazy(() => import('./duties').then(module => ({default: module.DutiesPage})))
+const AdminSettings = lazy(() => import('./admin-settings').then(module => ({default: module.AdminSettings})))
 
 const repositoryUrl = 'https://github.com/Akiyy-dev/spxd-JW'
 
@@ -85,7 +86,7 @@ export function App() {
   }, [drawer])
 
   const currentTitle = modules.find(module => module.path !== '/' && location.pathname.startsWith(module.path))?.label
-    || ({'/login': '成员登录', '/account': '个人账号', '/accounts': '账号与权限'}[location.pathname] ?? (user ? '班级首页' : '班级简介'))
+    || ({'/login': '成员登录', '/account': '个人账号', '/accounts': '账号与权限', '/admin': '网站后台'}[location.pathname] ?? (user ? '班级首页' : '班级简介'))
 
   useEffect(() => {
     document.title = currentTitle + ' · ' + name
@@ -145,6 +146,7 @@ export function App() {
         <p className="nav-label">{user ? '工作台' : '公开信息'}</p>
         {links.map(({path, label, icon: Icon}) => <NavLink key={path} to={path} end={path === '/'} onClick={() => setDrawer(false)}><Icon size={19} aria-hidden="true"/>{label}</NavLink>)}
         {user && <><p className="nav-label">设置</p><NavLink to="/account" onClick={() => setDrawer(false)}><KeyRound size={19}/>个人账号</NavLink>{can(user, 'accounts.read') && <NavLink to="/accounts" onClick={() => setDrawer(false)}><Settings2 size={19}/>账号与权限</NavLink>}</>}
+        {user?.role === 'super_admin' && <NavLink to="/admin" onClick={() => setDrawer(false)}><ShieldCheck size={19} aria-hidden="true"/>网站后台</NavLink>}
       </nav>
       <div className="sidebar-footer"><span className="sidebar-mark"/><span>{config.data?.academicYear || '班级工作台'}</span></div>
     </aside>
@@ -172,6 +174,7 @@ export function App() {
           <Route path="/class" element={guard(user && <ClassPage user={user} changed={() => {config.reload(); void refreshIdentity()}} />)} />
           <Route path="/account" element={guard(user && <Account user={user} update={setIdentity} />)} />
           <Route path="/accounts" element={guard(user && <Accounts user={user} changed={() => {void refreshIdentity()}} />, true)} />
+          <Route path="/admin" element={guard(user?.role === 'super_admin' ? <AdminSettings/> : <Navigate to="/" replace/>)} />
           <Route path="*" element={<PageTitle label="404" title="找不到页面" detail="该地址可能已经变更。" actions={<Link className="btn primary" to="/">返回首页</Link>} />} />
         </Routes></Suspense>
       </main>

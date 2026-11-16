@@ -19,8 +19,11 @@ export function avatarCrop(width: number, height: number, zoom = 1, x = .5, y = 
   return {x:(width-size)*x, y:(height-size)*y, size}
 }
 
-export async function cropAvatar(image: HTMLImageElement, zoom: number, x: number, y: number): Promise<File> {
+export async function cropAvatar(image: HTMLImageElement, zoom: number, x: number, y: number, allowedExtensions: readonly string[] = ['webp', 'png', 'jpg', 'jpeg']): Promise<File> {
   const crop = avatarCrop(image.naturalWidth, image.naturalHeight, zoom, x, y)
+  const allowed = allowedExtensions.map(value => value.replace(/^\./, ''))
+  const extension = ['webp', 'png', 'jpg', 'jpeg'].find(value => allowed.includes(value))
+  if (!extension) throw new Error('当前上传设置未开放可用于裁剪的图片格式，请联系 Admin。')
   const canvas = document.createElement('canvas')
   canvas.width = avatarSize
   canvas.height = avatarSize
@@ -28,12 +31,17 @@ export async function cropAvatar(image: HTMLImageElement, zoom: number, x: numbe
   if (!context) throw new Error('当前浏览器无法处理图片，请使用其他浏览器重试。')
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
+  if (extension === 'jpg' || extension === 'jpeg') {
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, avatarSize, avatarSize)
+  }
   context.drawImage(image, crop.x, crop.y, crop.size, crop.size, 0, 0, avatarSize, avatarSize)
   const blob = await new Promise<Blob>((resolve,reject) => canvas.toBlob(value => {
     if (value) resolve(value)
     else reject(new Error('图片处理失败，请重新选择图片。'))
-  }, 'image/webp', .9))
+  }, avatarTypes[extension], .9))
   if (blob.size > maxAvatarBytes) throw new Error('处理后的头像超过 5 MiB，请选择更小的图片。')
-  // Browsers may fall back to PNG when WebP encoding is unavailable.
-  return new File([blob], blob.type === 'image/webp' ? 'avatar.webp' : 'avatar.png', {type:blob.type})
+  const outputExtension = allowed.find(value => avatarTypes[value] === blob.type)
+  if (!outputExtension) throw new Error('当前浏览器无法输出已开放的图片格式，请使用其他浏览器或联系 Admin。')
+  return new File([blob], 'avatar.' + outputExtension, {type:blob.type})
 }

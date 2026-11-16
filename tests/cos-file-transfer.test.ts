@@ -25,6 +25,15 @@ function storageWithClient(client: Record<string, unknown>) {
   return storage;
 }
 
+test('large direct uploads receive a bounded size-sensitive signing window and preserve signed length',async()=>{
+  const requests:any[]=[];
+  const storage=storageWithClient({getObjectUrl(params:any,callback:Callback){requests.push(params);callback(null,{Url:'https://storage.test/upload'})}});
+  for(const size of [20*1024*1024,1024*1024*1024,5120*1024*1024])await storage.uploadUrl('video','video/mp4',size);
+  assert.deepEqual(requests.map(request=>request.Expires),[600,4396,14400]);
+  assert.deepEqual(requests.map(request=>request.Headers['Content-Length']),['20971520','1073741824','5368709120']);
+  assert.ok(requests.every(request=>request.Method==='PUT'&&request.Headers['x-cos-forbid-overwrite']==='true'));
+});
+
 test('COS disk downloads wait until the destination is fully closed', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'classroom-cos-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

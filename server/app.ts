@@ -9,6 +9,7 @@ import { registerFiles, type StorageAdapter } from './files.ts';
 import { registerFinance } from './finance.ts';
 import { registerTasks } from './tasks.ts';
 import { registerTimetable } from './timetable.ts';
+import { registerUploadPolicy } from './upload-policy.ts';
 
 export async function buildApp({db: suppliedDb, storage, logger = false}: {
   db?: Store; storage?: StorageAdapter; logger?: boolean;
@@ -31,6 +32,7 @@ export async function buildApp({db: suppliedDb, storage, logger = false}: {
     return reply.code(500).send({message:'服务器暂时无法完成请求'});
   });
   registerRequestAuth(app, db);
+  registerUploadPolicy(app, db);
   await registerFiles(app, db, storage);
   await registerAuth(app, db);
   await registerTasks(app, db);

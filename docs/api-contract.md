@@ -20,7 +20,13 @@ POST /api/auth/logout -> {ok:true}
 POST /api/auth/password {currentPassword,newPassword} -> {user}
 PUT /api/auth/avatar {avatarFileId:string|null,version:number} -> {user}; authenticated and initial password change completed. Updates only the caller's avatar; null removes it. User responses expose avatarFileId from the display profile. A new file must be confirmed, have purpose avatar and belong to this target account. The mutation increments the account and class-profile versions to reject stale edits.
 GET /api/public/config -> `{name,subtitle,introduction,academicYear,semesterStart,semesterEnd,holidays:string[],demo:boolean}`
-GET /api/status (authenticated) -> `{cosConfigured:boolean}`
+GET /api/status (authenticated) -> `{cosConfigured:boolean,uploadPolicy:UploadPolicy}`
+GET /api/admin/upload-settings (Admin only) -> `{policy:UploadPolicy}`
+PUT /api/admin/upload-settings (Admin only) `{version,enabled,allowedExtensions,maxFileMiB,maxVideoMiB,maxAttachments}` -> `{policy:UploadPolicy}`; transactional save, audit, optimistic version check (409 on stale version).
+
+`shared/upload-policy.ts` is the shared format catalog and client/server rule contract. Policy defaults: enabled, all supported extensions (including MP4/MOV/WebM/MKV/AVI), ordinary20MiB/video1024MiB,5attachments; size bounds1–5120MiB and count1–100. Unknown/duplicate extensions and invalid ranges return400. Only `super_admin` may read/write this backend; ordinary operation grants cannot delegate it. The database setting `upload_policy` has its own version, independent from class profile and duties. An absent setting uses defaults.
+
+Upload rules apply to all new user-uploaded files, additionally preserving image-only/single-file avatar and class-photo use and avatar5MiB ceiling. Presign, confirmation and first business binding use current policy, including after asynchronous storage work. Existing business-bound files remain readable and can be retained/removed after tightening rules; newly added/replaced attachments must fit the current per-record count. Submission ordinary attachments and file-answer fields count together. Generated exports are not user uploads and retain existing rules.
 GET /api/users (`accounts.read`) -> User[]; Admin sees all accounts, ordinary admins see committee/student accounts only.
 POST /api/users {username,name,role,password,financeManage?,inClass?,permissions?} -> User; `accounts.create` required.
 PUT /api/users/:id {username?,name,role,active,financeManage,inClass?,version} -> User; actual changes require `accounts.edit`, `.roles`, `.status` respectively. Supplying username is Admin-only.

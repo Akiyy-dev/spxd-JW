@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { conflict, HttpError, json, now, parse, requirePermission, requireUser, uid, versionSchema, type User } from './common.ts';
 import { can, isClassMember } from '../shared/permissions.ts';
+import {MAX_ATTACHMENTS} from '../shared/upload-policy.ts';
 import type { Store } from './db.ts';
 import { bindAttachments, createBundle, createExport, validateAttachments } from './files.ts';
 
@@ -20,7 +21,7 @@ const fieldSchema = z.object({
 const fieldsSchema = z.array(fieldSchema).max(50)
   .refine(fields => new Set(fields.map(field => field.id)).size === fields.length, '字段编号不能重复');
 const fileId = z.string().uuid();
-const attachmentSchema = z.array(fileId).max(5);
+const attachmentSchema = z.array(fileId).max(MAX_ATTACHMENTS);
 const taskInput = z.object({
   title: z.string().trim().min(1).max(160),
   course: z.string().trim().max(80),

@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { conflict, dateSchema, HttpError, json, now, parse, requirePermission, requireUser, uid, versionSchema, type User } from './common.ts';
 import { can, isClassMember, type PermissionUser } from '../shared/permissions.ts';
+import {MAX_ATTACHMENTS} from '../shared/upload-policy.ts';
 import type { Store } from './db.ts';
 import { bindAttachments, createExport, validateAttachments } from './files.ts';
 
@@ -19,12 +20,12 @@ const entryFields = z.object({
   category: z.string().trim().max(100),
   description: z.string().trim().max(2000),
   date: dateSchema,
-  receiptIds: ids,
+  receiptIds: ids.max(MAX_ATTACHMENTS),
   publicReceipt: z.boolean(),
 });
 const paymentFields = z.object({
   feeId: idSchema, userId: idSchema, amount: amountSchema, date: dateSchema,
-  description: entryFields.shape.description, receiptIds: ids, publicReceipt: z.boolean(),
+  description: entryFields.shape.description, receiptIds: ids.max(MAX_ATTACHMENTS), publicReceipt: z.boolean(),
 });
 const feeFields = z.object({
   title: z.string().trim().min(1).max(150),
