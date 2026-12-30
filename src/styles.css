@@ -65,8 +65,12 @@ small { font-size: .84rem; }
 .topbar .menu-button, .sidebar .mobile-close, .drawer-overlay { display: none; }
 .main-content { flex: 1; width: min(100%, 1320px); padding: 34px clamp(16px, 4vw, 48px) 48px; margin: 0 auto; min-width: 0; }
 .footer { min-height: 66px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px clamp(16px, 4vw, 48px); border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
-.footer-brand { display: inline-flex; align-items: center; gap: 8px; }
+.footer-brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .footer-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-left: auto; }
+.footer-filing { flex: 0 0 100%; display: flex; justify-content: center; border-top: 1px solid var(--line); padding-top: 4px; }
+.footer-filing a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding-inline: 8px; border-radius: 8px; color: var(--op-soft2, var(--muted)); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.footer-filing a:is(:hover, :focus-visible) { color: var(--teal); text-decoration: underline; text-underline-offset: 4px; }
+noscript .footer-filing { min-height: 100dvh; align-items: flex-end; border-top: 0; }
 .repository-link-footer { background: transparent; }
 .skip-link { position: fixed; z-index: 99; top: -100px; left: 12px; padding: 10px 18px; color: white; background: var(--deep); }
 .skip-link:focus { top: 10px; }

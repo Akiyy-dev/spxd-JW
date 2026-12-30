@@ -239,6 +239,11 @@ export function App() {
       <footer className="footer">
         <div className="footer-brand"><GraduationCap size={17} aria-hidden="true"/>{name}</div>
         <div className="footer-links"><span>课程 · 学习 · 班级生活</span><RepositoryLink placement="footer" /></div>
+        <div className="footer-filing">
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" title="在新标签页打开工信部备案查询系统">
+            鲁ICP备2026063343号-1<ArrowUpRight size={14} aria-hidden="true"/>
+          </a>
+        </div>
       </footer>
     </div>
     {panel==='appearance'&&<AppearanceSettings appearance={appearance} signedIn={!!user} close={()=>setPanel(undefined)}/>}
