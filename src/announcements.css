@@ -1,0 +1,28 @@
+.admin-tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 5px; width: fit-content; border-radius: 17px; border: 1px solid var(--line); background: var(--surface); }
+.admin-tabs a { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; font-size: .91rem; min-height: 44px; padding: 7px 16px; border-radius: 12px; color: var(--muted); }
+.admin-tabs a:is(:hover,.active) { color:var(--teal); background: var(--mint); }
+.admin-tabs a.active { box-shadow: inset 0 0 0 1px var(--line); }
+.notice-corner { display: flex; align-items: center; gap: 9px; min-height: 44px; max-width: min(100%,660px); padding: 9px 15px; font-size: .9rem; text-align:left; background:var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow); margin-bottom: 16px; border-radius: 16px; }
+.notice-corner :is(svg,strong) { color:var(--teal); flex: none; }
+.notice-corner span { min-width: 0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.notice-corner small { flex:none; color: var(--muted); }
+.notice-corner:hover { border-color: var(--teal); }
+.notice-message, .notice-row > div { min-width: 0; }
+.notice-message + .notice-message { padding-top: 20px; border-top: 1px solid var(--line); }
+.notice-message time,.notice-row small { font-size: .82rem; color: var(--muted); }
+.notice-form fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.notice-positions legend { padding: 0; margin-bottom: 5px; font-weight: 700; font-size: .9rem; }
+.notice-settings { display: flex; flex-wrap:wrap; gap: 12px 32px; align-items: start; }
+.notice-positions > div, .notice-positions label { display: flex; align-items:center; gap: 8px; }
+.notice-positions > div { flex-wrap:wrap; }
+.notice-positions label { cursor:pointer; min-height: 44px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 13px; font-size: .88rem; }
+.notice-positions label:has(:checked) { background: var(--mint); border-color:var(--teal); color:var(--deep); font-weight: 650; }
+.notice-positions input { margin:0; }
+.notice-caution { padding: 12px 14px; color:var(--deep); background:var(--mint); border-radius: 12px; }
+.notice-row { display:flex; align-items: center; flex-wrap:wrap; justify-content:space-between; gap: 10px; padding: 14px 0; border-top: 1px solid var(--line); }
+.notice-row h3 { margin: 7px 0 2px; }
+@media (max-width: 520px) {
+  .notice-positions label { flex:1 1 auto; padding: 8px; justify-content:center; }
+  .notice-settings .field { flex:1 1 100%; }
+  .admin-tabs a { padding: 7px 10px; }
+}

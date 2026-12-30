@@ -1,13 +1,19 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, ClipboardList, FolderOpen, GitFork, GraduationCap, House, KeyRound, ListChecks, LogIn, LogOut, Menu, Settings2, ShieldCheck, UsersRound, Wallet, X } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Bell, BookOpen, CalendarDays, ChevronRight, ClipboardList, FolderOpen, GitFork, GraduationCap, House, KeyRound, LayoutGrid, ListChecks, LogIn, LogOut, Menu, Moon, Palette, Settings2, ShieldCheck, Sun, UsersRound, Wallet, X } from 'lucide-react'
 import { api, dateCN, dateLabel, errorMessage, timestamp, useQuery } from './api'
-import { AsyncForm, Badge, Empty, Feedback, Field, PageTitle, Panel, val } from './ui'
+import { AsyncForm, Badge, Empty, Feedback, Field, Modal, PageTitle, Panel, val } from './ui'
 import { roleNames, type Config, type Task, type Timetable, type User } from './types'
 import { TimetablePage, DailyCourses } from './timetable'
 import { Avatar, PersonalAvatar } from './avatar'
 import { can, effectivePermissions, isClassMember, PERMISSIONS } from '../shared/permissions'
 import { authPath, loginReturnTo } from './auth-redirect'
+import { AppearanceSettings, useAppearance } from './appearance'
+import { Markdown } from './markdown'
+import { AnnouncementFeed } from './announcements'
+import { GlassDashboard, PublicWelcome } from './glass/dashboard'
+import logo from './glass/logo.svg'
+import wallpaper from './glass/wallpaper.svg'
 const Tasks = lazy(() => import('./tasks').then(module => ({default: module.Tasks})))
 const Resources = lazy(() => import('./catalog').then(module => ({default: module.Resources})))
 const ClassPage = lazy(() => import('./catalog').then(module => ({default: module.ClassPage})))
@@ -15,6 +21,7 @@ const Accounts = lazy(() => import('./accounts').then(module => ({default: modul
 const Finance = lazy(() => import('./finance').then(module => ({default: module.Finance})))
 const DutiesPage = lazy(() => import('./duties').then(module => ({default: module.DutiesPage})))
 const AdminSettings = lazy(() => import('./admin-settings').then(module => ({default: module.AdminSettings})))
+const AdminAnnouncements = lazy(() => import('./admin-announcements').then(module => ({default:module.AdminAnnouncements})))
 
 const repositoryUrl = 'https://github.com/Akiyy-dev/spxd-JW'
 
@@ -37,6 +44,19 @@ const modules = [
   {path: '/class', label: '班级信息', icon: UsersRound},
 ]
 
+const shortcuts = [
+  {...modules[0],label:'首页'}, {...modules[2],label:'课表'}, {...modules[1],label:'作业'}, {...modules[4],label:'事务'}
+]
+function ProjectNav({mobile,more}:{mobile?:boolean;more:(trigger:HTMLButtonElement)=>void}) {
+  const {pathname}=useLocation()
+  const index=shortcuts.findIndex(item=>pathname===item.path || pathname.startsWith(item.path+'/'))
+  return <nav aria-label={mobile?'手机导航':'顶部导航'} className={'project-nav '+(mobile?'mobile-nav':'top-nav')} style={{'--current':index<0?4:index} as CSSProperties}>
+    <span className="project-cursor" aria-hidden="true"/>
+    {shortcuts.map(({path,label,icon:Icon})=><NavLink key={path} to={path} end={path==='/'}><Icon size={17} aria-hidden="true"/>{label}</NavLink>)}
+    <button type="button" aria-haspopup="dialog" aria-controls={mobile?'navigation':undefined} onClick={event=>more(event.currentTarget)} className={index<0?'active':''}><LayoutGrid size={17} aria-hidden="true"/>更多</button>
+  </nav>
+}
+
 export function App() {
   const session = useQuery<{user: User | null}>('/auth/me')
   const config = useQuery<Config>('/public/config')
@@ -47,7 +67,21 @@ export function App() {
   const navigate = useNavigate()
   const returnTo = loginReturnTo(location.search, location.state)
   const [drawer, setDrawer] = useState(false)
+  const [panel,setPanel] = useState<'appearance' | 'notices' | 'more'>()
+  const appearance=useAppearance()
+  const {glass,dark,settings,moves}=appearance
+  const top=settings.navigation==='top'
+  function openPanel(target:typeof panel) {
+    setDrawer(false)
+    setPanel(target)
+  }
+  function openDrawer(trigger:HTMLButtonElement) {
+    drawerTrigger.current=trigger
+    setPanel(undefined)
+    setDrawer(true)
+  }
   const menuButton = useRef<HTMLButtonElement>(null)
+  const drawerTrigger = useRef<HTMLElement | null>(null)
   const closeMenu = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
@@ -55,6 +89,7 @@ export function App() {
 
   useEffect(() => {
     setDrawer(false)
+    setPanel(undefined)
     window.scrollTo(0, 0)
   }, [location.pathname])
 
@@ -81,12 +116,14 @@ export function App() {
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', onResize)
-      menuButton.current?.focus()
+      const trigger = drawerTrigger.current
+      if (trigger?.isConnected && trigger.offsetWidth) trigger.focus({preventScroll:true})
+      else menuButton.current?.focus({preventScroll:true})
     }
   }, [drawer])
 
   const currentTitle = modules.find(module => module.path !== '/' && location.pathname.startsWith(module.path))?.label
-    || ({'/login': '成员登录', '/account': '个人账号', '/accounts': '账号与权限', '/admin': '网站后台'}[location.pathname] ?? (user ? '班级首页' : '班级简介'))
+    || ({'/login': '成员登录', '/account': '个人账号', '/accounts': '账号与权限', '/admin': '网站后台','/admin/announcements':'公告发布'}[location.pathname] ?? (user ? '班级首页' : '班级简介'))
 
   useEffect(() => {
     document.title = currentTitle + ' · ' + name
@@ -97,6 +134,8 @@ export function App() {
     setSigningOut(true)
     try {
       await api('/auth/logout', 'POST')
+      setDrawer(false)
+      setPanel(undefined)
       setIdentity(null)
       navigate('/')
     } catch (error) { setError(errorMessage(error)) } finally { setSigningOut(false) }
@@ -136,34 +175,52 @@ export function App() {
   }
 
   const links = user ? modules : [{path: '/', label: '班级简介', icon: House}, modules[2]]
-  return <div className="shell">
+  const brand=<><span className="brand-icon">{glass?<img src={logo} alt="" width="44" height="44"/>:<GraduationCap size={24} aria-hidden="true"/>}</span><span><strong>{name}</strong><small>班级工作台</small></span></>
+  const settingsLinks = <>
+    {user && <NavLink to="/account" onClick={()=>openPanel(undefined)}><KeyRound size={19}/>个人账号</NavLink>}
+    {can(user,'accounts.read') && <NavLink to="/accounts" onClick={()=>openPanel(undefined)}><Settings2 size={19}/>账号与权限</NavLink>}
+    {user?.role==='super_admin' && <NavLink to="/admin" onClick={()=>openPanel(undefined)}><ShieldCheck size={19}/>网站后台</NavLink>}
+    <button type="button" onClick={()=>openPanel('notices')}><Bell size={19}/>公告中心</button>
+    <button type="button" onClick={()=>openPanel('appearance')}><Palette size={19}/>主题设置</button>
+  </>
+  return <div className={'shell '+(glass?'glass':'classic')+(moves?'':' op-still')+(user?' signed-in':' guest')} data-navigation={settings.navigation} data-mobile={settings.mobile} data-mode={dark?'dark':'light'} data-color={settings.color}>
+    {glass&&<div className="op-wall" aria-hidden="true"><img src={wallpaper} alt=""/></div>}
     <a href="#main" className="skip-link" hidden={drawer}>跳到主要内容</a>
     {drawer && <button className="drawer-overlay" aria-label="关闭导航" tabIndex={-1} onClick={() => setDrawer(false)} />}
-    <aside id="navigation" className={'sidebar' + (drawer ? ' open' : '')}>
-      <Link className="brand" to="/" onClick={() => setDrawer(false)}><span className="brand-icon"><GraduationCap size={24} aria-hidden="true"/></span><span><strong>{name}</strong><small>班级工作台</small></span></Link>
+    <aside id="navigation" className={'sidebar' + (drawer ? ' open' : '')} aria-label="项目导航" role={drawer?'dialog':undefined} aria-modal={drawer||undefined}>
+      <Link className="brand" to="/" onClick={() => setDrawer(false)}>{brand}</Link>
       <button ref={closeMenu} className="btn quiet icon mobile-close" aria-label="关闭导航" onClick={() => setDrawer(false)}><X size={20}/></button>
       <nav aria-label="主导航">
         <p className="nav-label">{user ? '工作台' : '公开信息'}</p>
         {links.map(({path, label, icon: Icon}) => <NavLink key={path} to={path} end={path === '/'} onClick={() => setDrawer(false)}><Icon size={19} aria-hidden="true"/>{label}</NavLink>)}
-        {user && <><p className="nav-label">设置</p><NavLink to="/account" onClick={() => setDrawer(false)}><KeyRound size={19}/>个人账号</NavLink>{can(user, 'accounts.read') && <NavLink to="/accounts" onClick={() => setDrawer(false)}><Settings2 size={19}/>账号与权限</NavLink>}</>}
-        {user?.role === 'super_admin' && <NavLink to="/admin" onClick={() => setDrawer(false)}><ShieldCheck size={19} aria-hidden="true"/>网站后台</NavLink>}
+        <p className="nav-label">设置</p>
+        {settingsLinks}
+        {user&&<button className="drawer-logout" disabled={signingOut} onClick={()=>void logout()}><LogOut size={19}/>退出登录</button>}
       </nav>
       <div className="sidebar-footer"><span className="sidebar-mark"/><span>{config.data?.academicYear || '班级工作台'}</span></div>
     </aside>
     <div className="body-shell" inert={drawer}>
       <header className="topbar">
-        <button ref={menuButton} className="btn quiet icon menu-button" aria-label={drawer ? '关闭导航' : '打开导航'} aria-controls="navigation" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={22}/></button>
+        <button ref={menuButton} className="btn quiet icon menu-button" aria-label={drawer ? '关闭导航' : '打开导航'} aria-controls="navigation" aria-expanded={drawer} onClick={e=>openDrawer(e.currentTarget)}><Menu size={22}/></button>
+        <Link to="/" className="brand header-brand">{brand}</Link>
         <div className="breadcrumb"><span>{name}</span><ChevronRight size={15}/><strong>{currentTitle}</strong></div>
+        {top && (user?<ProjectNav more={()=>openPanel('more')}/>:<nav className="guest-nav" aria-label="顶部导航"><NavLink to="/" end>班级简介</NavLink><NavLink to="/timetable">课程表</NavLink></nav>)}
         <div className="topbar-actions">
           {config.data?.demo && <Badge tone="warn">演示数据</Badge>}
           <RepositoryLink placement="topbar" />
-          {user ? <><Link to="/account" className="user-chip"><Avatar id={user.mustChangePassword ? null : user.avatarFileId} name={user.name}/><span className="chip-name">{user.name}<small>{roleNames[user.role]}</small></span></Link><button className="btn quiet icon" title="退出登录" aria-label="退出登录" disabled={signingOut} onClick={() => void logout()}><LogOut size={18}/></button></> : <Link to="/login" className="btn"><LogIn size={17}/>登录</Link>}
+          <button className="btn icon header-notices" type="button" title="公告中心" aria-label="公告中心" onClick={()=>openPanel('notices')}><Bell size={19}/></button>
+          <button className="btn icon header-palette" type="button" title="主题设置" aria-label="主题设置" onClick={()=>openPanel('appearance')}><Palette size={20}/></button>
+          {glass&&<button type="button" className="btn icon header-mode" aria-label={dark?'切换到浅色':'切换到深色'} title={dark?'切换到浅色':'切换到深色'} onClick={()=>appearance.change({mode:dark?'light':'dark'})}>{dark?<Sun size={20}/>:<Moon size={20}/>}</button>}
+          {user ? <><Link to="/account" className="user-chip" aria-label={`个人账号，${user.name}`}><Avatar id={user.mustChangePassword ? null : user.avatarFileId} name={user.name}/><span className="chip-name">{user.name}<small>{roleNames[user.role]}</small></span></Link><button className="btn quiet icon" title="退出登录" aria-label="退出登录" disabled={signingOut} onClick={() => void logout()}><LogOut size={18}/></button></> : <Link to="/login" className="btn"><LogIn size={17}/>登录</Link>}
         </div>
       </header>
+      {glass&&user&&settings.mobile!=='left'&&<ProjectNav mobile more={openDrawer}/>}
       <main id="main" className="main-content" tabIndex={-1}>
+        {config.data?.demo && <div className="compact-demo"><Badge tone="warn">演示数据</Badge></div>}
         <Feedback error={error} />
+        {user!==undefined&&<AnnouncementFeed reader={user?.id||'guest'} key={permissionKey+String(user?.mustChangePassword)} open={panel==='notices'} onClose={()=>setPanel(undefined)}/>}
         <Suspense fallback={<Feedback loading />}><Routes key={permissionKey}>
-          <Route path="/" element={user ? guard(<Dashboard user={user} name={name}/>) : session.loading ? <Feedback loading /> : <PublicPage config={config} />} />
+          <Route path="/" element={user ? guard(<Dashboard user={user} name={name} appearance={appearance}/>) : session.loading ? <Feedback loading /> : <PublicPage config={config} appearance={appearance} />} />
           <Route path="/login" element={user ? <Navigate to={user.mustChangePassword ? authPath('/account', returnTo) : returnTo} replace /> : <Login authenticated={setIdentity} />} />
           <Route path="/timetable" element={<TimetablePage user={user?.mustChangePassword ? null : user} />} />
           <Route path="/duties" element={guard(user && <DutiesPage user={user} />)} />
@@ -175,6 +232,7 @@ export function App() {
           <Route path="/account" element={guard(user && <Account user={user} update={setIdentity} />)} />
           <Route path="/accounts" element={guard(user && <Accounts user={user} changed={() => {void refreshIdentity()}} />, true)} />
           <Route path="/admin" element={guard(user?.role === 'super_admin' ? <AdminSettings/> : <Navigate to="/" replace/>)} />
+          <Route path="/admin/announcements" element={guard(user?.role === 'super_admin' ? <AdminAnnouncements/> : <Navigate to="/" replace/>)} />
           <Route path="*" element={<PageTitle label="404" title="找不到页面" detail="该地址可能已经变更。" actions={<Link className="btn primary" to="/">返回首页</Link>} />} />
         </Routes></Suspense>
       </main>
@@ -183,18 +241,27 @@ export function App() {
         <div className="footer-links"><span>课程 · 学习 · 班级生活</span><RepositoryLink placement="footer" /></div>
       </footer>
     </div>
+    {panel==='appearance'&&<AppearanceSettings appearance={appearance} signedIn={!!user} close={()=>setPanel(undefined)}/>}
+    {panel==='more'&&<Modal title="更多项目" close={()=>setPanel(undefined)}>
+      <div className="project-links">
+        {links.filter(item=>!shortcuts.some(s=>s.path===item.path)).map(({path,label,icon:Icon})=><NavLink key={path} to={path} onClick={()=>setPanel(undefined)}><Icon size={19}/>{label}</NavLink>)}
+        {settingsLinks}
+        {user&&<button type="button" disabled={signingOut} onClick={()=>{setPanel(undefined);void logout()}}><LogOut size={19}/>退出登录</button>}
+      </div>
+    </Modal>}
   </div>
 }
 
-function PublicPage({config}: {config: ReturnType<typeof useQuery<Config>>}) {
+type Appearance = ReturnType<typeof useAppearance>
+function PublicPage({config,appearance}: {config: ReturnType<typeof useQuery<Config>>; appearance:Appearance}) {
   return <div className="stack">
-    <section className="hero public-hero">
+    {appearance.glass?<PublicWelcome config={config.data} moves={appearance.moves} ice={appearance.settings.ice}/>:<section className="hero public-hero">
       <div className="hero-content"><p className="eyebrow">班级简介</p><h1>{config.data?.name || '班级空间'}</h1><p>{config.data?.subtitle || '在这里查看班级简介与课程安排。'}</p><div className="actions"><Link className="btn primary" to="/login"><LogIn size={18}/>成员登录</Link><Link className="btn" to="/timetable"><CalendarDays size={18}/>查看课程表</Link></div></div>
       <div className="hero-decoration" aria-hidden="true"><GraduationCap size={108}/><span>CLASSROOM</span></div>
-    </section>
+    </section>}
     <Panel title="关于我们">
       <Feedback {...config} retry={config.reload}/>
-      {config.data && <><p className="prose">{config.data.introduction || '班级简介待发布。'}</p>{config.data.academicYear && <Badge>{config.data.academicYear}</Badge>}{config.data.photoFileId && <img className="class-photo" src={'/api/public/photo/' + config.data.photoFileId} alt="班级照片"/>}</> }
+      {config.data && <><Markdown text={config.data.introduction || '班级简介待发布。'}/>{config.data.academicYear && <Badge>{config.data.academicYear}</Badge>}{config.data.photoFileId && <img className="class-photo" src={'/api/public/photo/' + config.data.photoFileId} alt="班级照片"/>}</> }
     </Panel>
   </div>
 }
@@ -249,8 +316,14 @@ function Account({user, update}: {user: User; update: (user: User) => void}) {
   </div>
 }
 
-function Dashboard({user, name}: {user: User; name: string}) {
-  const today = dateCN()
+function Dashboard({user, name, appearance}: {user: User; name: string; appearance:Appearance}) {
+  const [today,setToday] = useState(dateCN)
+  useEffect(()=>{
+    const tick=()=>setToday(dateCN())
+    const timer=setInterval(tick,30000)
+    window.addEventListener('focus',tick)
+    return ()=>{clearInterval(timer);window.removeEventListener('focus',tick)}
+  },[])
   const lessons = useQuery<Timetable>('/public/timetable?date=' + today)
   const homework = useQuery<Task[]>('/homework')
   const affairs = useQuery<Task[]>('/affairs')
@@ -261,6 +334,7 @@ function Dashboard({user, name}: {user: User; name: string}) {
     .sort((a, b) => (a.deadline || 'Z').localeCompare(b.deadline || 'Z'))
   const latest = (homework.data || []).filter(task => task.status === 'published').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4)
   return <div className="stack dashboard">
+    {appearance.glass?<GlassDashboard user={user} lessons={lessons} homework={homework} affairs={affairs} pending={tasks} today={today} ice={appearance.settings.ice} moves={appearance.moves}/>:<>
     <section className="hero dashboard-hero"><div className="hero-content"><p className="eyebrow"><CalendarDays size={16}/>{dateLabel(today)}</p><h1>你好，{user.name}</h1><p>欢迎来到{name}，从这里开始今天的班级活动。</p></div><div className="hero-decoration" aria-hidden="true"><BookOpen size={92}/><span>CLASSROOM</span></div></section>
     <div className={member ? 'dashboard-grid' : 'dashboard-grid manager-home'}>
       <Panel title="今日课程" detail={dateLabel(today)} actions={<Link className="text-link" to="/timetable">查看课表 <ArrowRight size={16}/></Link>}>
@@ -274,6 +348,7 @@ function Dashboard({user, name}: {user: User; name: string}) {
         {homework.data && affairs.data && (taskList.some(task => task.status === 'published' && task.requiresSubmission) ? <div className="rows">{taskList.filter(task => task.status === 'published' && task.requiresSubmission).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4).map(task => <Link className="list-row" key={task.id} to={'/' + task.kind + '/' + task.id}><span><strong>{task.title}</strong><small>{task.submittedCount !== undefined && task.participantCount !== undefined ? `已完成 ${task.submittedCount} / ${task.participantCount}` : task.submittedCount !== undefined ? `已提交 ${task.submittedCount} 人` : task.participantCount !== undefined ? `参与 ${task.participantCount} 人` : '查看公告'}</small></span><ArrowRight className="row-tail" size={17}/></Link>)}</div> : <Empty>已发布事项的提交进度会在这里显示。</Empty>)}
       </Panel>}
     </div>
+    </>}
     <Panel title="最新作业" detail="最近发布或更新的作业公告" actions={<Link className="text-link" to={manager ? '/homework?create=1' : '/homework'}>{manager ? '新增作业' : '全部作业'} <ArrowRight size={16}/></Link>}>
       <Feedback {...homework} retry={homework.reload} />
       {homework.data && (latest.length ? <div className="rows">{latest.map(task => <Link className="list-row" key={task.id} to={'/homework/' + task.id}><span className="row-icon violet"><BookOpen size={19}/></span><span><strong>{task.title}</strong><small>{task.course || '作业公告'} · {task.deadline ? timestamp(task.deadline) : '无截止时间'}</small></span><ArrowRight className="row-tail" size={17}/></Link>)}</div> : <Empty>暂无已发布的作业公告。</Empty>)}

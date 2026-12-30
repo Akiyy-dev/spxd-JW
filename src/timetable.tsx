@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
+import { Markdown, MarkdownEditor } from './markdown'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api, dateCN, dateLabel, errorMessage, useQuery } from './api'
 import { createId } from './id'
@@ -29,7 +30,7 @@ function colorStyle(course: Course): CSSProperties {
 }
 
 function CourseDetails({course}: {course: Course}) {
-  return <><strong>{course.name}</strong>{(course.room || course.teacher) && <small>{[course.room, course.teacher].filter(Boolean).join(' · ')}</small>}{course.notes && <small>{course.notes}</small>}</>
+  return <><strong>{course.name}</strong>{(course.room || course.teacher) && <small>{[course.room, course.teacher].filter(Boolean).join(' · ')}</small>}{course.notes && <Markdown compact text={course.notes}/>}</>
 }
 
 export function DailyCourses({courses, periods}: {courses: Course[]; periods: Period[]}) {
@@ -164,7 +165,7 @@ function CourseFields({course, periods, change, showDay = true}: {course: Course
       {!colors.some(color => color.value === course.color) && <option value={course.color}>当前颜色</option>}
       {colors.map(color => <option key={color.value} value={color.value}>{color.label}</option>)}
     </select></Field>
-    <Field label="公开备注"><input value={course.notes} onChange={event => patch({notes: event.target.value})}/></Field>
+    <MarkdownEditor label="公开备注" rows={2} value={course.notes} maxLength={500} onChange={notes => patch({notes})}/>
   </div>
 }
 
@@ -222,7 +223,7 @@ function ExceptionEditor({timetable, close, saved}: {timetable: Timetable; close
 
 function ExceptionRow({item, timetable, canRemove, reload}: {item: Timetable['exceptions'][number]; timetable: Timetable; canRemove: boolean; reload: () => void}) {
   const [removing, setRemoving] = useState(false)
-  return <div className="list-row"><span><strong>{timetable.courses.find(course => course.id === item.courseId)?.name || item.course?.name || '课程'}</strong><small>{item.course?.notes}</small></span><Badge>{item.action === 'cancel' ? '停课' : '临时调课'}</Badge>{canRemove && <button className="btn quiet" onClick={() => setRemoving(true)}>移除调整</button>}
+  return <div className="list-row"><div><strong>{timetable.courses.find(course => course.id === item.courseId)?.name || item.course?.name || '课程'}</strong>{item.course?.notes && <Markdown compact text={item.course.notes}/>}</div><Badge>{item.action === 'cancel' ? '停课' : '临时调课'}</Badge>{canRemove && <button className="btn quiet" onClick={() => setRemoving(true)}>移除调整</button>}
     {canRemove && removing && <Modal title="移除临时调整" close={() => setRemoving(false)}><AsyncForm button="移除调整" danger cancel={() => setRemoving(false)} submit={async () => {
       await api('/timetable/exceptions/' + item.id, 'DELETE', {templateId: timetable.templateId, version: timetable.version, selectionVersion: timetable.selectionVersion})
       setRemoving(false)

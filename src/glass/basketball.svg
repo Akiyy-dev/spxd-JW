@@ -1,0 +1,11 @@
+<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <defs><radialGradient id="op-amber" cx=".34" cy=".19" r=".85"><stop stop-color="#fff2bc"/><stop offset=".26" stop-color="#ffb638"/><stop offset=".63" stop-color="#ff6e25"/><stop offset=".88" stop-color="#d33b25"/><stop offset="1" stop-color="#ffbd7a"/></radialGradient>
+    <linearGradient id="op-ink" x1=".1" y1=".68" x2=".8" y2=".41"><stop stop-color="#62215a"/><stop offset=".51" stop-color="#40152a"/><stop offset="1" stop-color="#a7531e"/></linearGradient>
+    <clipPath id="op-cap"><circle cx="100" cy="100" r="98"/></clipPath>
+  </defs>
+  <circle cx="100" cy="100" r="98" fill="url(#op-amber)"/>
+  <g stroke="url(#op-ink)" stroke-width="5.5" fill="none" clip-path="url(#op-cap)" transform="rotate(28,100,100)">
+    <path d="M-2 91Q114 46 203 111M132 -1Q97 66 121 200M85-7C69 49 66 113 5 137M180 36C132 38 135 112 190 168"/>
+  </g>
+  <ellipse cx="56" cy="37" rx="26" ry="10" fill="white" opacity=".47" transform="rotate(-27 56 37)"/>
+</svg>

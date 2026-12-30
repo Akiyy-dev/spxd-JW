@@ -4,6 +4,7 @@ import {ApiError, api, errorMessage, useQuery} from './api'
 import {Badge, Feedback, Field, PageTitle, Panel} from './ui'
 import {MAX_ATTACHMENTS, MAX_UPLOAD_MIB, UPLOAD_FORMATS, type UploadPolicy} from '../shared/upload-policy'
 import './admin-settings.css'
+import {AdminTabs} from './admin-tabs'
 
 const groups = [{category:'image', label:'图片'}, {category:'video', label:'视频'}, {category:'document', label:'文档'}, {category:'archive', label:'压缩包'}] as const
 
@@ -58,7 +59,8 @@ export function AdminSettings() {
     } catch (error) {setError(errorMessage(error))} finally {setBusy(false)}
   }
   return <div className="stack admin-settings">
-    <PageTitle label="网站管理" title="网站后台" detail="统一管理全站上传规则。仅 Admin 可修改。" actions={<Badge><ShieldCheck size={15} aria-hidden="true"/> Admin</Badge>}/>
+    <PageTitle label="网站管理" title="网站后台" detail="管理上传规则和网站公告。仅 Admin 可修改。" actions={<Badge><ShieldCheck size={15} aria-hidden="true"/> Admin</Badge>}/>
+    <AdminTabs/>
     <Feedback error={query.error} loading={query.loading} retry={query.reload}/>
     {draft && <form className="stack" onSubmit={event => void save(event)}>
       <Panel title="文件上传" detail="适用于作业、事务、资料、财务凭证、成员头像和班级照片。" actions={<Badge tone={draft.enabled ? 'good' : 'warn'}>{draft.enabled ? '允许上传' : '暂停上传'}</Badge>}>

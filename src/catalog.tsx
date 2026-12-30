@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Markdown, MarkdownEditor, markdownValue } from './markdown'
 import { Archive, ExternalLink, FileText, History, Pencil, Plus, Search, Send } from 'lucide-react'
 import { api, dateCN, timestamp, useQuery } from './api'
 import { Avatar } from './avatar'
@@ -52,7 +53,7 @@ export function ResourceCard({user,item,edit,history,changeStatus}:{user:User;it
   return <article className="resource-card">
     <div className="split"><span className="row-icon sky"><FileText size={20}/></span><div className="badge-group"><Badge>{item.category}</Badge>{item.pinned&&<Badge tone="good">置顶</Badge>}{item.status==='draft'&&<Badge tone="warn">草稿</Badge>}{item.status==='archived'&&<Badge>已归档</Badge>}</div></div>
     <h3>{item.title}</h3><p className="muted">{timestamp(item.updatedAt)}{item.authorName&&' · '+item.authorName}</p>
-    {item.description&&<p className="prose">{item.description}</p>}<FileList ids={item.attachments}/>
+    {item.description&&<Markdown text={item.description}/>}<FileList ids={item.attachments}/>
     <div className="actions">
       {external(item.url)&&<a className="btn" href={item.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/>打开外部链接</a>}
       {canEditResource(user,item)&&<button className="btn quiet" onClick={edit}><Pencil size={16}/>编辑</button>}
@@ -77,7 +78,7 @@ function ResourceEditor({user,item, close, saved}: {user:User;item?: Resource; c
       const url = val(data, 'url')
       if (url && !external(url)) throw new Error('请输入以 https:// 或 http:// 开头的链接。')
       const status=item?.status??(can(user,'resources.publish')&&val(data,'status')==='published'?'published':'draft')
-      const changes = {title: val(data, 'title'), category: val(data, 'category'), url, description: val(data, 'description'), pinned: checked(data, 'pinned'), attachments}
+      const changes = {title: val(data, 'title'), category: val(data, 'category'), url, description: markdownValue(data, 'description'), pinned: checked(data, 'pinned'), attachments}
       if (item) await api('/resources/' + item.id, 'PUT', {changes, version: item.version})
       else await api('/resources', 'POST', {...changes,status})
       saved(status)
@@ -86,7 +87,7 @@ function ResourceEditor({user,item, close, saved}: {user:User;item?: Resource; c
         <Field label="资料标题" wide><input name="title" required maxLength={150} defaultValue={item?.title}/></Field>
         <Field label="类别"><input name="category" required maxLength={50} defaultValue={item?.category || '学习资料'}/></Field>
         {!item&&can(user,'resources.publish')?<Field label="保存方式"><select name="status" defaultValue="draft"><option value="draft">保存草稿</option><option value="published">立即发布</option></select></Field>:<p className="muted">{item?`当前状态：${item.status==='published'?'已发布':item.status==='draft'?'草稿':'已归档'}`:'资料将保存为草稿。'}</p>}
-        <Field label="资料说明" wide><textarea name="description" rows={4} maxLength={5000} defaultValue={item?.description}/></Field>
+        <MarkdownEditor label="资料说明" name="description" rows={4} maxLength={5000} defaultValue={item?.description}/>
         <Field label="外部链接" wide><input type="url" name="url" maxLength={2000} defaultValue={item?.url}/></Field>
         <label className="check wide"><input name="pinned" type="checkbox" defaultChecked={item?.pinned}/>在资料列表置顶</label>
         <UploadFiles purpose="resource" entityId={item?.id} ids={attachments} setIds={setAttachments}/>
@@ -101,7 +102,7 @@ function ResourceHistory({item, close}: {item: Resource; close: () => void}) {
     <div className="stack"><Feedback {...history} retry={history.reload}/>
       {history.data && (history.data.length ? history.data.map(version => <article className="nested-panel" key={version.version}>
         <div className="split"><strong>{version.title}</strong><Badge>第 {version.version} 版</Badge></div><p className="muted">{timestamp(version.updatedAt)} · {version.category}</p>
-        <p className="prose">{version.description}</p>
+        <Markdown text={version.description}/>
         {external(version.url) && <a className="text-link" href={version.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/>打开该版本链接</a>}
         <FileList ids={version.attachments}/>
       </article>) : <Empty>尚无历史版本。</Empty>)}
@@ -125,7 +126,7 @@ export function ClassPage({user, changed}: {user:User; changed: () => void}) {
     {data && <>
       <Panel title={data.config.name} detail={data.config.subtitle || data.config.academicYear}>
         <div className="badge-group"><Badge>{data.config.academicYear}</Badge><Badge>{data.config.semesterStart} 至 {data.config.semesterEnd}</Badge></div>
-        <p className="prose">{data.config.introduction || '班级简介待补充。'}</p>
+        <Markdown text={data.config.introduction || '班级简介待补充。'}/>
         {data.config.photoFileId && <img className="class-photo" alt="班级照片" src={'/api/public/photo/' + data.config.photoFileId}/>}
       </Panel>
         <Panel title="班委分工" detail="班级日常事务的联系人">
@@ -150,14 +151,14 @@ function ClassSettings({data, close, saved}: {data: ClassData; close: () => void
   const [photo, setPhoto] = useState(config.photoFileId ? [config.photoFileId] : [])
   return <Modal title="班级设置" close={close}>
     <AsyncForm cancel={close} submit={async form => {
-      await api('/class', 'PUT', {version: data.version, config: {name: val(form, 'name'), subtitle: val(form, 'subtitle'), introduction: val(form, 'introduction'), academicYear: val(form, 'academicYear'), semesterStart: val(form, 'semesterStart'), semesterEnd: val(form, 'semesterEnd'), holidays: [...new Set(lines(val(form, 'holidays')))], photoFileId: photo[0] || ''}})
+      await api('/class', 'PUT', {version: data.version, config: {name: val(form, 'name'), subtitle: val(form, 'subtitle'), introduction: markdownValue(form, 'introduction'), academicYear: val(form, 'academicYear'), semesterStart: val(form, 'semesterStart'), semesterEnd: val(form, 'semesterEnd'), holidays: [...new Set(lines(val(form, 'holidays')))], photoFileId: photo[0] || ''}})
       saved()
     }}>
       <div className="form-grid">
         <Field label="班级名称"><input name="name" required maxLength={60} defaultValue={config.name}/></Field>
         <Field label="学年"><input name="academicYear" maxLength={60} defaultValue={config.academicYear}/></Field>
         <Field label="班级副标题" wide><input name="subtitle" maxLength={150} defaultValue={config.subtitle}/></Field>
-        <Field label="公开简介" wide><textarea name="introduction" rows={5} maxLength={10000} defaultValue={config.introduction}/></Field>
+        <MarkdownEditor label="公开简介" name="introduction" maxLength={10000} defaultValue={config.introduction}/>
         <Field label="学期开始"><input type="date" name="semesterStart" required defaultValue={config.semesterStart}/></Field>
         <Field label="学期结束"><input type="date" name="semesterEnd" required defaultValue={config.semesterEnd}/></Field>
         <Field label="休课日期" wide hint="每行填写一个日期，格式为 YYYY-MM-DD。"><textarea name="holidays" rows={4} defaultValue={config.holidays.join('\n')}/></Field>

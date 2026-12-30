@@ -109,6 +109,21 @@ export class Store {
         }
         this.run("INSERT INTO migrations VALUES(5,datetime('now'))");
       });
+      this.transaction(() => {
+        if (this.get('SELECT version FROM migrations WHERE version=6')) return;
+        this.sqlite.exec(`
+          CREATE TABLE announcements(
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
+            placement TEXT NOT NULL CHECK(placement IN ('corner','popup','both')),
+            audience TEXT NOT NULL DEFAULT 'members' CHECK(audience IN ('members','public')),
+            status TEXT NOT NULL CHECK(status IN ('draft','published')),
+            author_id TEXT NOT NULL REFERENCES users(id), version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+          );
+          CREATE INDEX announcement_feed ON announcements(status,updated_at DESC);
+          INSERT INTO migrations VALUES(6,datetime('now'));
+        `);
+      });
     } catch (error) {
       this.sqlite.close();
       throw error;

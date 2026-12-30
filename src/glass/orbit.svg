@@ -1,0 +1,14 @@
+<svg preserveAspectRatio="none" viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="op-speed" x1=".08" y1=".65" x2=".93" y2="1"><stop stop-color="#7bcfff" stop-opacity=".01"/><stop offset=".45" stop-color="#a6d5ff"/><stop offset=".77" stop-color="#fbeeff"/><stop offset="1" stop-color="#ffeedc"/></linearGradient>
+    <linearGradient id="op-wave" x1=".24" y1=".73" x2=".84" y2="1"><stop stop-color="#2aa4ff" stop-opacity="0"/><stop offset=".57" stop-color="#8fe7ff" stop-opacity=".4"/><stop offset="1" stop-color="#fff3fa" stop-opacity=".36"/></linearGradient>
+  </defs>
+  <path d="M-20 202C209 443 523 196 671 44L668 328H-20Z" fill="url(#op-wave)"/>
+  <g fill="none" stroke="url(#op-speed)">
+    <path d="M-54 173C170 409 434 291 671 46" stroke-width="1.5" opacity=".42"/>
+    <path d="M-30 180C151 417 503 280 671 74" stroke-width="2" opacity=".5"/>
+    <path d="M-50 176C164 406 503 317 672 108" stroke-width="3" opacity=".81"/>
+    <path d="M-40 183C181 426 511 329 670 146" stroke-width="4" opacity=".7"/>
+    <path d="M-50 172C209 468 517 364 668 203" stroke-width="7" opacity=".6"/>
+  </g>
+</svg>

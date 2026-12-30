@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Markdown, MarkdownEditor, markdownValue } from './markdown'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, BookOpen, ClipboardList, Clock3, History, Pencil, Plus, UsersRound } from 'lucide-react'
 import { api, datetimeInput, datetimeISO, timestamp, useQuery } from './api'
@@ -116,7 +117,7 @@ function TaskDetail({task, user, base, reload}: {task: Task; user: User; base: s
     {notice && <p className="feedback" role="status">{notice}</p>}
     <Panel title="事项说明">
       <div className="badge-group"><TaskStatus task={task} manager={manager}/><Badge><Clock3 size={15}/>{task.deadline ? '截止 ' + timestamp(task.deadline) : '无截止时间'}</Badge>{task.allowLate && <Badge>允许补交</Badge>}{task.attachmentRequired && <Badge>提交附件必填</Badge>}</div>
-      <p className="prose">{task.description || '暂无附加说明。'}</p>
+      <Markdown text={task.description || '暂无附加说明。'}/>
       <FileList ids={task.attachments} />
     </Panel>
     {(isClassMember(user) || task.mySubmission) && task.requiresSubmission && <Panel title="我的提交" actions={canSubmit && <button className="btn primary" onClick={() => setView('submit')}>{task.mySubmission ? '更新提交' : '填写并提交'}</button>}>
@@ -156,7 +157,7 @@ function TaskEditor({task, user, kind, base, close, saved}: {task?: Task; user: 
     <AsyncForm cancel={close} button={status === 'draft' ? '保存草稿' : '保存事项'} submit={async data => {
       const enteredDeadline = val(data, 'deadline')
       const deadline = task && datetimeInput(task.deadline) === enteredDeadline ? task.deadline : datetimeISO(enteredDeadline)
-      const body = {title: val(data, 'title'), course: val(data, 'course'), description: val(data, 'description'), deadline, allowLate: checked(data, 'allowLate'), requiresSubmission: requires, attachmentRequired: kind === 'homework' && requires && checked(data, 'attachmentRequired'), status, attachments,
+      const body = {title: val(data, 'title'), course: val(data, 'course'), description: markdownValue(data, 'description'), deadline, allowLate: checked(data, 'allowLate'), requiresSubmission: requires, attachmentRequired: kind === 'homework' && requires && checked(data, 'attachmentRequired'), status, attachments,
         fields: kind === 'affairs' ? fields.map(field => {
           if (locked && task?.fields.some(previous => previous.id === field.id)) return field
           const selectable = field.type === 'select' || field.type === 'multiselect'
@@ -169,7 +170,7 @@ function TaskEditor({task, user, kind, base, close, saved}: {task?: Task; user: 
         <Field label="标题" wide><input name="title" required maxLength={160} defaultValue={task?.title}/></Field>
         {kind === 'homework' ? <Field label="课程"><input name="course" maxLength={80} defaultValue={task?.course} /></Field> : <Field label="事务类别"><select name="course" defaultValue={task?.course || affairCategories[0]}>{task?.course && !affairCategories.includes(task.course) && <option>{task.course}</option>}{affairCategories.map(category => <option key={category}>{category}</option>)}</select></Field>}
         <Field label="状态"><select value={status} onChange={event => setStatus(event.target.value as Task['status'])}>{Object.entries(statusNames).filter(([key]) => statusAllowed(key)).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></Field>
-        <Field label="要求或说明" wide><textarea name="description" rows={5} defaultValue={task?.description}/></Field>
+        <MarkdownEditor label="要求或说明" name="description" maxLength={20000} defaultValue={task?.description}/>
         <Field label="截止时间（北京时间）" hint="留空表示无截止时间。"><input type="datetime-local" name="deadline" defaultValue={datetimeInput(task?.deadline)} /></Field>
         <div className="checks"><label><input type="checkbox" checked={requires} onChange={event => setRequires(event.target.checked)}/>需要提交</label>
           {requires && <label><input type="checkbox" name="allowLate" defaultChecked={task?.allowLate}/>允许补交</label>}
@@ -213,8 +214,8 @@ function SubmissionEditor({task, path, close, saved}: {task: Task; path: string;
   return <Modal title={previous ? '更新我的提交' : '填写并提交'} close={close}>
     <AsyncForm cancel={close} button="确认提交" submit={async data => {
       if (task.attachmentRequired && !attachments.length) throw new Error('请先上传必填附件。')
-      const answers = Object.fromEntries(task.fields.map(field => [field.id, field.type === 'file' ? fileAnswers[field.id] || [] : field.type === 'multiselect' ? data.getAll(field.id) : val(data, field.id)]))
-      await api(path + '/submissions', 'POST', {text: val(data, 'submissionText'), answers, attachments})
+      const answers = Object.fromEntries(task.fields.map(field => [field.id, field.type === 'file' ? fileAnswers[field.id] || [] : field.type === 'multiselect' ? data.getAll(field.id) : field.type === 'select' ? val(data,field.id) : markdownValue(data,field.id)]))
+      await api(path + '/submissions', 'POST', {text: markdownValue(data, 'submissionText'), answers, attachments})
       saved()
     }}>
       <div className="stack fields">
@@ -223,9 +224,10 @@ function SubmissionEditor({task, path, close, saved}: {task: Task; path: string;
           const value = previous?.answers[field.id]
           if (field.type === 'file') return <UploadFiles key={field.id} purpose="submission" entityId={task.id} label={field.label} required={field.required} ids={fileAnswers[field.id] || []} recordIds={recordAttachmentIds} uploadGroup={uploadGroup} setIds={ids => setFileAnswers(current => ({...current, [field.id]: ids}))}/>
           if (field.type === 'multiselect') return <div className="nested-panel" role="group" aria-label={label} key={field.id}><strong>{label}</strong><div className="checks">{field.options?.map(option => <label key={option}><input type="checkbox" name={field.id} value={option} defaultChecked={Array.isArray(value) && value.includes(option)}/>{option}</label>)}</div></div>
-          return <Field label={label} key={field.id}>{field.type === 'select' ? <select name={field.id} required={field.required} defaultValue={String(value || '')}><option value="">请选择</option>{field.options?.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.id} rows={4} required={field.required} defaultValue={String(value || '')}/> : <input name={field.id} required={field.required} defaultValue={String(value || '')}/>}</Field>
+          if (field.type === 'textarea' || field.type === 'text') return <MarkdownEditor key={field.id} name={field.id} label={label} rows={field.type === 'text'?2:4} maxLength={field.type === 'text'?500:10000} required={field.required} defaultValue={String(value || '')}/>
+          return <Field label={label} key={field.id}><select name={field.id} required={field.required} defaultValue={String(value || '')}><option value="">请选择</option>{field.options?.map(option => <option key={option}>{option}</option>)}</select></Field>
         })}
-        <Field label={task.kind === 'homework' ? '提交说明' : '补充说明'}><textarea name="submissionText" rows={4} defaultValue={previous?.text}/></Field>
+        <MarkdownEditor label={task.kind === 'homework' ? '提交说明' : '补充说明'} name="submissionText" maxLength={20000} rows={4} defaultValue={previous?.text}/>
         {(task.kind === 'homework' || attachments.length > 0 || task.fields.length === 0) && <UploadFiles purpose="submission" entityId={task.id} ids={attachments} recordIds={recordAttachmentIds} uploadGroup={uploadGroup} setIds={setAttachments} label="提交附件" required={task.attachmentRequired}/>}
       </div>
     </AsyncForm>
@@ -259,8 +261,8 @@ type HistoryItem = Submission & {taskTitle: string; fields?: TaskField[]; schema
 function SubmissionCard({submission, fields = []}: {submission: Submission; fields?: TaskField[]}) {
   return <article className="nested-panel"><div className="split"><strong>{submission.name || '我的提交'}</strong><div className="badge-group"><Badge>第 {submission.version} 版</Badge>{submission.late && <Badge tone="warn">补交</Badge>}</div></div>
     <p className="muted">{timestamp(submission.createdAt)}</p>
-    {submission.text && <p className="prose">{submission.text}</p>}
-    {fields.length > 0 && <dl className="answers">{fields.filter(field => field.type !== 'file' && submission.answers[field.id] != null).map(field => <div key={field.id}><dt>{field.label}</dt><dd>{Array.isArray(submission.answers[field.id]) ? (submission.answers[field.id] as string[]).join('、') : String(submission.answers[field.id])}</dd></div>)}</dl>}
+    {submission.text && <Markdown text={submission.text}/>}
+    {fields.length > 0 && <dl className="answers">{fields.filter(field => field.type !== 'file' && submission.answers[field.id] != null).map(field => <div key={field.id}><dt>{field.label}</dt><dd>{field.type === 'textarea' || field.type === 'text' ? <Markdown text={String(submission.answers[field.id])}/> : Array.isArray(submission.answers[field.id]) ? (submission.answers[field.id] as string[]).join('、') : String(submission.answers[field.id])}</dd></div>)}</dl>}
     <FileList ids={submission.attachments}/>
   </article>
 }

@@ -1,6 +1,7 @@
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { registerAuth, registerRequestAuth } from './auth.ts';
+import { registerAnnouncements } from './announcements.ts';
 import { registerCatalog } from './catalog.ts';
 import { HttpError } from './common.ts';
 import { createStore, type Store } from './db.ts';
@@ -33,6 +34,7 @@ export async function buildApp({db: suppliedDb, storage, logger = false}: {
   });
   registerRequestAuth(app, db);
   registerUploadPolicy(app, db);
+  registerAnnouncements(app, db);
   await registerFiles(app, db, storage);
   await registerAuth(app, db);
   await registerTasks(app, db);

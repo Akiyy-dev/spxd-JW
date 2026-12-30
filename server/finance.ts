@@ -12,13 +12,13 @@ const base = '/api/finance';
 const idSchema = z.string().uuid();
 const ids = z.array(idSchema).refine(values => new Set(values).size === values.length, '不能重复选择');
 const amountSchema = z.number().int().positive();
-const reasonSchema = z.string().trim().min(1).max(1000);
+const reasonSchema = z.string().max(1000).refine(value => !!value.trim(), '请填写原因');
 const idempotencyKey = z.string().trim().min(1).max(200);
 const entryFields = z.object({
   type: z.enum(['opening', 'income', 'expense']),
   amount: amountSchema,
   category: z.string().trim().max(100),
-  description: z.string().trim().max(2000),
+  description: z.string().max(2000),
   date: dateSchema,
   receiptIds: ids.max(MAX_ATTACHMENTS),
   publicReceipt: z.boolean(),

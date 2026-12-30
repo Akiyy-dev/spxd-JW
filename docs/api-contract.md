@@ -36,6 +36,18 @@ POST /api/users/batch {users:[{username,name,role,password}]} -> {count}; atomic
 
 Only Admin can create/manage protected Admin/administrator accounts, grant permissions, edit usernames, or change committee finance authorization. Sensitive lower-account operations (create/batch/role/status/reset) also require the target's management capabilities to be a subset of the actor's. Account mutations re-read actor/target inside their transaction. Disabling/demoting the last enabled Admin returns 409. Role changes clear explicit grants, rather than reviving historical ones. Username/role/status/finance authorization changes and password reset revoke target sessions; grant changes take effect on the next request. Passwords and hashes are never returned or logged in audit. In-class eligibility is student/committee or explicit `inClass` for elevated accounts.
 
+## Site announcements
+
+Migration 6 adds the independent `announcements` table. The shared types and limits live in `shared/announcements.ts`. This feed does not use the homework engine.
+
+- `GET /api/announcements` returns a newest-first list of published `{id,title,body,placement,updatedAt,version}` records, with `Vary: Cookie` and private no-store caching. Guests and accounts awaiting a password change receive public announcements only.
+- `GET /api/admin/announcements` returns all rows, including drafts. Each record also includes `audience`, `status`, `createdAt` and `authorName`. All management endpoints use `requireAdmin(db,request)` and require the active `super_admin` role and a valid session.
+- `POST /api/admin/announcements` accepts `{title,body,placement,audience?,status?}`. Title and body must be nonblank with maximum lengths 120 and 20000. Placement is `corner`, `popup` or `both`. Audience defaults to `members` and permits `public`. Status defaults to `draft` and permits `published`. Returns the created record with version 1 and HTTP 201.
+- `PUT /api/admin/announcements/:id` requires the complete writable record and the current positive integer `version`. Set `status` to `draft` to withdraw a publication. Writes increase the version. A stale version returns HTTP 409.
+- `DELETE /api/admin/announcements/:id` requires a JSON body `{version}` and only deletes drafts. Returns `{ok:true}`. Published rows and version conflicts return HTTP 409. Each write is audited in the same transaction.
+
+Body text fields in announcements, coursework, submissions, text answers, resources, class introductions, course notes and finance records accept Markdown source. Keep indentation and line breaks intact. The editor preview and reader share the GFM renderer. No rendered HTML is stored or accepted as trusted markup.
+
 ## Homework and affairs (same task engine)
 
 Paths /api/homework and /api/affairs. Task {id,kind,title,course,description,deadline:null|string,allowLate,requiresSubmission,attachmentRequired,status:'draft'|'published'|'archived',fields:Field[],attachments:string[],version,createdAt,updatedAt,authorName,participantCount,submittedCount,mySubmission:null|Submission,myParticipantStatus:null|'required'|'excused'}.

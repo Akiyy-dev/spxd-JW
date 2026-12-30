@@ -1,9 +1,8 @@
-import type {FastifyInstance,FastifyRequest} from 'fastify';
-import {createHash} from 'node:crypto';
+import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
 import {DEFAULT_UPLOAD_POLICY,MAX_ATTACHMENTS,MAX_UPLOAD_MIB,UPLOAD_FORMATS,type UploadPolicy,uploadPolicyError} from '../shared/upload-policy.ts';
 import type {Store} from './db.ts';
-import {conflict,HttpError,now,parse,requireUser,versionSchema} from './common.ts';
+import {conflict,HttpError,parse,requireAdmin,versionSchema} from './common.ts';
 
 const supported=new Set(UPLOAD_FORMATS.map(format=>format.extension));
 const policySchema=z.object({
@@ -17,15 +16,6 @@ export function getUploadPolicy(db:Store):UploadPolicy {return db.setting<Upload
 export function enforceUploadPolicy(db:Store,purpose:string,name:string,size:number){
   const error=uploadPolicyError(getUploadPolicy(db),purpose,name,size);
   if(error)throw new HttpError(400,error);
-}
-function requireAdmin(db:Store,request:FastifyRequest){
-  const user=requireUser(request),row=db.get('SELECT role,active,must_change_password FROM users WHERE id=?',user.id);
-  if(!row?.active)throw new HttpError(401,'账号已停用');
-  const token=request.cookies?.class_session;
-  if(token&&!db.get('SELECT user_id FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?',createHash('sha256').update(token).digest('hex'),user.id,now()))throw new HttpError(401,'登录状态已失效，请重新登录');
-  if(row.must_change_password)throw new HttpError(403,'请先修改初始密码');
-  if(row.role!=='super_admin')throw new HttpError(403,'需要 Admin 权限');
-  return user;
 }
 export function registerUploadPolicy(app:FastifyInstance,db:Store){
   app.get('/api/admin/upload-settings',async request=>{requireAdmin(db,request);return {policy:getUploadPolicy(db)}});

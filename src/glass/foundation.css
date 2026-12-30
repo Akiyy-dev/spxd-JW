@@ -1,0 +1,55 @@
+.glass {
+  --op-r:30px;
+  --op-frost:22px;
+  --op-tone:0deg;
+  --op-ease:cubic-bezier(.2,.85,.23,1);
+  --op-spring:cubic-bezier(.22,1.38,.36,1);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+  font-size:15px;line-height:1.5;
+  font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;
+  -webkit-tap-highlight-color:transparent;
+  --op-ink:light-dark(#101c3d,#f8faff);
+  --op-soft:light-dark(#414e6d,#c3cde4);
+  --op-soft2:light-dark(#334565,#dae4f7);
+  --op-color:light-dark(#1548be,#a0ceff);
+  --op-focus:light-dark(#0a409e,#dbf6ff);
+  --op-rim:light-dark(#ffffff9e,#d6e8ff42);
+  --op-shine:light-dark(#ffffffdd,#f6f8ffa1);
+  --op-shadow:light-dark(#32448f21,#03041762);
+  --op-line:light-dark(#31477420,#edf4ff30);
+  --op-surface:light-dark(#ffffff86,#101937af);
+  --op-panel:light-dark(#fbfdffdc,#121a33eb);
+  --op-chip:light-dark(#ffffff73,#e5edff16);
+  --op-hot:light-dark(#a63518,#ffc1a3);
+  --op-active:light-dark(#ffffffd6,#a3c9ff35);
+  --op-t:light-dark(#ffffff8c,#ffffff25);
+  --op-art-bright:1;
+  --op-cover:light-dark(#eaf3ff2b,#08082e80);
+  position:relative;
+  isolation:isolate;
+  color:var(--op-ink);
+  background:light-dark(#d6e8ff,#0f132c);
+}
+.glass[data-mode=light] {color-scheme:light}
+.glass[data-mode=dark] {color-scheme:dark}
+.glass[data-color=coral] {--op-tone:105deg;--op-color:light-dark(#822880,#fac5fb)}
+.glass[data-color=mint] {--op-tone:-48deg;--op-color:light-dark(#005e63,#8efbe2)}
+.glass .op-wall {position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:linear-gradient(127deg,#a5d5ff,#af95ff 63%,#f7cdfa)}
+.glass[data-mode=dark] {--op-art-bright:.64}
+.glass .op-wall::after {content:"";position:absolute;inset:0;background:var(--op-cover);transition:background .55s}
+.glass .op-wall img {position:absolute;inset:-1%;height:102%;width:102%;max-width:none;filter:hue-rotate(var(--op-tone)) brightness(var(--op-art-bright));transition:filter .68s var(--op-ease);transform-origin:50% 50%}
+.glass .op-glass {
+  position:relative;isolation:isolate;
+  background:linear-gradient(127deg,light-dark(#ffffff47,#ffffff0e),transparent 56%,light-dark(#dbe7ff33,#a2c6ff0c)),var(--op-surface);
+  -webkit-backdrop-filter:blur(var(--op-frost)) saturate(148%);
+  backdrop-filter:blur(var(--op-frost)) saturate(148%);
+  box-shadow:inset 0 0 0 1px var(--op-rim),inset .6px 1px 1px var(--op-shine),inset -.7px -1.4px 1.6px #ffffff45,
+    0 12px 32px -8px var(--op-shadow),0 2px 8px -2px var(--op-shadow);
+}
+.glass .op-glass:before,.glass .op-hero:before {
+  content:"";position:absolute;pointer-events:none;z-index:3;inset:0;
+  border-radius:inherit;
+  background:radial-gradient(200px circle at var(--px,20%) var(--py,-8%),#ffffffef,transparent 90%);
+  padding:1.4px;mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;
+}

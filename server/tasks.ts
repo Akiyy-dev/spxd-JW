@@ -25,7 +25,7 @@ const attachmentSchema = z.array(fileId).max(MAX_ATTACHMENTS);
 const taskInput = z.object({
   title: z.string().trim().min(1).max(160),
   course: z.string().trim().max(80),
-  description: z.string().trim().max(20000),
+  description: z.string().max(20000),
   deadline: z.string().datetime({offset:true}).nullable(),
   allowLate: z.boolean(),
   requiresSubmission: z.boolean(),
@@ -35,7 +35,7 @@ const taskInput = z.object({
   attachments: attachmentSchema,
 });
 const submissionInput = z.object({
-  text: z.string().trim().max(20000).default(''),
+  text: z.string().max(20000).default(''),
   answers: z.record(z.string(), z.unknown()).default({}),
   attachments: attachmentSchema.default([]),
 });
@@ -191,7 +191,7 @@ function validateAnswers(fields: Field[], answers: Record<string, unknown>) {
     switch (field.type) {
       case 'text':
       case 'textarea':
-        clean[field.id] = parse(z.string().trim().max(field.type === 'text' ? 500 : 10000), value);
+        clean[field.id] = parse(z.string().max(field.type === 'text' ? 500 : 10000), value);
         break;
       case 'select':
         if (typeof value !== 'string' || !field.options?.includes(value)) throw new HttpError(400, `选项无效：${field.label}`);
@@ -341,7 +341,7 @@ export function registerTasks(app: FastifyInstance, db: Store) {
         const {clean, files} = validateAnswers(fields, input.answers);
         const attachments = parse(attachmentSchema, [...new Set([...input.attachments, ...files])]);
         if (task.attachment_required && !attachments.length) throw new HttpError(400, '请添加必填附件');
-        if (!input.text && !attachments.length && !Object.keys(clean).length && (kind === 'homework' || fields.length === 0)) {
+        if (!input.text.trim() && !attachments.length && !Object.keys(clean).length && (kind === 'homework' || fields.length === 0)) {
           throw new HttpError(400, '请填写说明或添加附件');
         }
         validateAttachments(db, user, attachments, 'submission', id);

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Markdown, MarkdownEditor, markdownValue } from './markdown'
 import { ArrowDownLeft, ArrowUpRight, Banknote, History, Plus, Wallet } from 'lucide-react'
 import { api, dateCN, timestamp, useQuery } from './api'
 import { createId } from './id'
@@ -57,7 +58,7 @@ export function Finance({user}: {user: User}) {
         </div>
         {entries?.length ? <div className="table-scroll" tabIndex={0} aria-label="收支台账表"><table><thead><tr><th>发生日期</th><th>类别及说明</th><th>金额</th><th>凭证与操作</th></tr></thead><tbody>{entries.map(entry => <tr key={entry.id}>
           <td className="nowrap">{entry.date}</td>
-          <td><div className="badge-group"><Badge tone={entry.type === 'income' ? 'good' : ''}>{entryTypes[entry.type]}</Badge>{entry.voided && <Badge tone="bad">已作废</Badge>}{entry.paymentId && <Badge>缴费入账</Badge>}</div><strong>{entry.category || entryTypes[entry.type]}</strong>{entry.description && <p className="muted prose">{entry.description}</p>}</td>
+          <td><div className="badge-group"><Badge tone={entry.type === 'income' ? 'good' : ''}>{entryTypes[entry.type]}</Badge>{entry.voided && <Badge tone="bad">已作废</Badge>}{entry.paymentId && <Badge>缴费入账</Badge>}</div><strong>{entry.category || entryTypes[entry.type]}</strong>{entry.description && <Markdown compact text={entry.description}/>}</td>
           <td className="money nowrap">{entry.type === 'expense' ? '−' : ''}{money(entry.amount)}</td>
           <td><FileList ids={entry.receiptIds}/>{!entry.voided && !entry.paymentId && <div className="actions">{can(user, 'finance.entries.edit') && <button className="btn quiet" onClick={() => setEditor({kind: 'entry', entry})}>修订</button>}{can(user, 'finance.entries.void') && <button className="btn quiet" onClick={() => setEditor({kind: 'void', target: 'entries', record: entry})}>作废</button>}</div>}</td>
         </tr>)}</tbody></table></div> : <Empty>当前筛选下没有收支记录。</Empty>}
@@ -70,7 +71,7 @@ export function Finance({user}: {user: User}) {
         </Panel>
         <Panel title={canViewAll ? '实缴登记' : '我的实缴记录'} detail="每次实际到账保留一条登记记录。" actions={can(user, 'finance.payments.create') && !!data.fees.length && <button className="btn" onClick={() => setEditor({kind: 'payment'})}><Plus size={17}/>新增登记</button>}>
           {data.payments.length ? <div className="rows">{data.payments.map(payment => <div key={payment.id} className="list-row payment-row">
-            <span className="row-icon"><Banknote size={18}/></span><div><strong>{feeTitle(payment.feeId)}</strong><small>{payment.date}{canViewAll ? ' · ' + payment.name : ''}</small>{payment.description && <p className="muted prose">{payment.description}</p>}<FileList ids={payment.receiptIds}/></div>
+            <span className="row-icon"><Banknote size={18}/></span><div><strong>{feeTitle(payment.feeId)}</strong><small>{payment.date}{canViewAll ? ' · ' + payment.name : ''}</small>{payment.description && <Markdown compact text={payment.description}/>}<FileList ids={payment.receiptIds}/></div>
             <div className="row-tail badge-group"><strong className="money">{money(payment.amount)}</strong>{payment.voided && <Badge tone="bad">已作废</Badge>}</div>
             {!payment.voided && <div className="actions">{can(user, 'finance.payments.edit') && <button className="btn quiet" onClick={() => setEditor({kind: 'payment', payment})}>修订</button>}{can(user, 'finance.payments.void') && <button className="btn quiet" onClick={() => setEditor({kind: 'void', target: 'payments', record: payment})}>作废</button>}</div>}
           </div>)}</div> : <Empty>暂无实缴记录。</Empty>}
@@ -82,7 +83,7 @@ export function Finance({user}: {user: User}) {
     {editor?.kind === 'payment' && can(user, editor.payment ? 'finance.payments.edit' : 'finance.payments.create') && data && <RosterModal title={editor.payment ? '修订实缴登记' : '登记实际到账'} members={members} close={close} render={roster => <PaymentEditor payment={editor.payment} initialFee={editor.fee} fees={data.fees} members={roster} close={close} saved={saved}/>}/>}
     {editor?.kind === 'void' && can(user, editor.target === 'entries' ? 'finance.entries.void' : 'finance.payments.void') && <Modal title="作废记录" close={close}>
       <AsyncForm danger cancel={close} button="确认作废" submit={async form => {
-        await api(`${base}/${editor.target}/${editor.record.id}/void`, 'POST', {version: editor.record.version, reason: val(form, 'reason')})
+        await api(`${base}/${editor.target}/${editor.record.id}/void`, 'POST', {version: editor.record.version, reason: markdownValue(form, 'reason')})
         saved()
       }}><p className="muted">金额 {money(editor.record.amount)} 将从有效账目中移除，历史记录会保留。</p><Reason /></AsyncForm>
     </Modal>}
@@ -125,7 +126,7 @@ function Amount({value}: {value?: number}) {
 }
 
 function Reason() {
-  return <Field label="原因" wide><textarea name="reason" required rows={3} maxLength={1000}/></Field>
+  return <MarkdownEditor label="原因" name="reason" required rows={3} maxLength={1000}/>
 }
 
 function EntryEditor({entry, hasOpening, close, saved}: {entry?: Entry; hasOpening: boolean; close: () => void; saved: () => void}) {
@@ -133,8 +134,8 @@ function EntryEditor({entry, hasOpening, close, saved}: {entry?: Entry; hasOpeni
   const [idempotencyKey] = useState(createId)
   return <Modal title={entry ? '修订账目' : '新增账目'} close={close}>
     <AsyncForm cancel={close} submit={async form => {
-      const body = {type: val(form, 'type'), amount: amountCents(val(form, 'amount')), category: val(form, 'category'), description: val(form, 'description'), date: val(form, 'date'), receiptIds: receipts, publicReceipt: checked(form, 'publicReceipt')}
-      if (entry) await api(base + '/entries/' + entry.id, 'PUT', {...body, version: entry.version, reason: val(form, 'reason')})
+      const body = {type: val(form, 'type'), amount: amountCents(val(form, 'amount')), category: val(form, 'category'), description: markdownValue(form, 'description'), date: val(form, 'date'), receiptIds: receipts, publicReceipt: checked(form, 'publicReceipt')}
+      if (entry) await api(base + '/entries/' + entry.id, 'PUT', {...body, version: entry.version, reason: markdownValue(form, 'reason')})
       else await api(base + '/entries', 'POST', {...body, idempotencyKey})
       saved()
     }}>
@@ -143,7 +144,7 @@ function EntryEditor({entry, hasOpening, close, saved}: {entry?: Entry; hasOpeni
         <Amount value={entry?.amount}/>
         <Field label="发生日期"><input type="date" name="date" required defaultValue={entry?.date || dateCN()}/></Field>
         <Field label="账目类别"><input name="category" maxLength={100} defaultValue={entry?.category}/></Field>
-        <Field label="说明" wide><textarea name="description" rows={4} maxLength={2000} defaultValue={entry?.description}/></Field>
+        <MarkdownEditor label="说明" name="description" rows={4} maxLength={2000} defaultValue={entry?.description}/>
         <UploadFiles purpose="receipt" context={entry ? 'finance.entries.edit' : 'finance.entries.create'} entityId={entry?.id} ids={receipts} setIds={setReceipts} label="账目凭证"/>
         <label className="check wide"><input type="checkbox" name="publicReceipt" defaultChecked={entry?.publicReceipt}/>公示凭证给班级成员</label>
         {entry && <Reason/>}
@@ -188,8 +189,8 @@ function PaymentEditor({payment, initialFee, fees, members, close, saved}: {paym
   const selectable = members.filter(member => selectedFee?.userIds.includes(member.id))
   const historical = payment?.feeId === feeId && !selectable.some(member => member.id === payment?.userId)
   return <AsyncForm cancel={close} submit={async form => {
-    const body = {feeId, userId: payer, amount: amountCents(val(form, 'amount')), date: val(form, 'date'), description: val(form, 'description'), receiptIds: receipts, publicReceipt: checked(form, 'publicReceipt')}
-    if (payment) await api(base + '/payments/' + payment.id, 'PUT', {...body, version: payment.version, reason: val(form, 'reason')})
+    const body = {feeId, userId: payer, amount: amountCents(val(form, 'amount')), date: val(form, 'date'), description: markdownValue(form, 'description'), receiptIds: receipts, publicReceipt: checked(form, 'publicReceipt')}
+    if (payment) await api(base + '/payments/' + payment.id, 'PUT', {...body, version: payment.version, reason: markdownValue(form, 'reason')})
     else await api(base + '/payments', 'POST', {...body, idempotencyKey})
     saved()
   }}>
@@ -198,7 +199,7 @@ function PaymentEditor({payment, initialFee, fees, members, close, saved}: {paym
       <Field label="缴费成员"><select required value={payer} onChange={event => setPayer(event.target.value)}><option value="">请选择</option>{historical && payment && <option value={payment.userId}>{payment.name}（历史成员）</option>}{selectable.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></Field>
       <Amount value={payment?.amount}/>
       <Field label="到账日期"><input name="date" type="date" required defaultValue={payment?.date || dateCN()}/></Field>
-      <Field label="到账说明" wide><textarea name="description" rows={3} maxLength={2000} defaultValue={payment?.description}/></Field>
+      <MarkdownEditor label="到账说明" name="description" rows={3} maxLength={2000} defaultValue={payment?.description}/>
       <UploadFiles purpose="receipt" context={payment ? 'finance.payments.edit' : 'finance.payments.create'} entityId={payment?.id} ids={receipts} setIds={setReceipts} label="到账凭证"/>
       <label className="check wide"><input type="checkbox" name="publicReceipt" defaultChecked={payment?.publicReceipt}/>公示凭证给班级成员</label>
       {payment && <Reason/>}
@@ -214,9 +215,9 @@ function FinanceHistory({close}: {close: () => void}) {
     <Feedback {...history} retry={history.reload}/>
     {history.data && (history.data.length ? history.data.map(item => <article key={item.id} className="nested-panel">
       <div className="split"><strong>{entities[item.entityType]} · {item.action === 'void' ? '作废' : '修订'}</strong><Badge>原第 {item.version} 版</Badge></div>
-      <p className="muted">{item.actorName} · {timestamp(item.createdAt)}</p><p className="prose">{item.reason}</p>
+      <p className="muted">{item.actorName} · {timestamp(item.createdAt)}</p><Markdown text={item.reason}/>
       {item.data && <div className="badge-group"><Badge>{item.data.title || item.data.category || item.data.name || '原记录'}</Badge>{item.data.amount != null && <Badge>{money(item.data.amount)}</Badge>}{item.data.date && <Badge>{item.data.date}</Badge>}</div>}
-      <FileList ids={item.data?.receiptIds}/>
+      {item.data?.description && <Markdown text={item.data.description}/>}<FileList ids={item.data?.receiptIds}/>
     </article>) : <Empty>暂无修订或作废记录。</Empty>)}
   </div></Modal>
 }
